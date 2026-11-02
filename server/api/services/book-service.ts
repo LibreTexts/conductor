@@ -41,6 +41,7 @@ import {
 import { mapWithConcurrency } from "../../util/concurrency.js";
 import { CXOneUnavailableError, runAsBulk } from "../../util/CXOne/gate.js";
 import { toCanonicalPageUrl } from "../../util/remixerutils.js";
+import { mergeSystemTags } from "../../util/page-tags.js";
 import LibraryService from "./library-service";
 
 export interface BookServiceParams {
@@ -1508,80 +1509,33 @@ export default class BookService {
       if (tags && tags.length) {
         const currentPageTags = await this.getPageTags(pageID.toString());
 
-        // Book functionality tags that should not be removed
-        const systemTags = currentPageTags.filter((tag) =>
-          this.DISABLED_PAGE_TAG_PREFIXES.some((prefix) =>
-            tag["@value"].startsWith(prefix)
-          )
-        );
-        const systemTagValues = Array.from(
-          new Set<string>([...systemTags.map((tag) => tag["@value"])])
-        );
+        const currentTagValues = currentPageTags.map((tag) => tag["@value"]);
 
         // preserveExisting: `tags` is a set of additions, not the page's full
         // tag list. Keep every existing tag (PUT replaces the whole set), except
         // those sharing a system prefix with an incoming tag, which the incoming
         // tag supersedes.
+        // Otherwise, book functionality tags (licenses, credits, …) the caller didn't
+        // send are kept; for a prefix it did send, its tags replace the page's. Every
+        // tag of a prefix is kept, so a page crediting several authors keeps them all.
+        let newTagsSet: Set<string>;
         if (options?.preserveExisting) {
           const incomingPrefixes = this.DISABLED_PAGE_TAG_PREFIXES.filter(
             (prefix) => tags.some((t) => t.startsWith(prefix))
           );
-          const kept = currentPageTags
-            .map((tag) => tag["@value"])
-            .filter(
-              (v) => !incomingPrefixes.some((prefix) => v.startsWith(prefix))
-            );
-          const merged = Array.from(new Set<string>([...kept, ...tags]));
-          const mergedRes = await CXOneFetch({
-            scope: "page",
-            path: parseInt(pageID),
-            api: MindTouch.API.Page.PUT_Page_Tags,
-            subdomain: this._library,
-            options: {
-              method: "PUT",
-              headers: { "Content-Type": "application/xml" },
-              body: MindTouch.Templates.PUT_PageTags(merged),
-            },
-          });
-          if (!mergedRes.ok) {
-            throw new Error("internal");
-          }
-          return [null, true];
-        }
-
-        const withNewTags = [...systemTagValues, ...tags];
-
-        // Prefer new system tags over old ones
-        // For each item in this.DISABLED_PAGE_TAG_PREFIXES, check if there are multiple tags with the same prefix
-        // If so, keep the one from the new tags, and remove the old one (from toKeepValues)
-        // If not, keep the old one
-        const withNewSystemTagsPreferred = withNewTags.reduce((acc, tag) => {
-          // If it's not a system tag, keep it
-          if (
-            !this.DISABLED_PAGE_TAG_PREFIXES.some((prefix) =>
-              tag.startsWith(prefix)
-            )
-          ) {
-            return [...acc, tag];
-          }
-
-          const prefix = this.DISABLED_PAGE_TAG_PREFIXES.find((prefix) =>
-            tag.startsWith(prefix)
+          const kept = currentTagValues.filter(
+            (v) => !incomingPrefixes.some((prefix) => v.startsWith(prefix))
           );
-          if (!prefix) {
-            return [...acc, tag];
-          }
-
-          const oldTag = systemTagValues.find((t) => t.startsWith(prefix));
-          const newTag = tags.find((t) => t.startsWith(prefix));
-          if (oldTag && newTag) {
-            return [...acc, newTag];
-          }
-          return [...acc, tag];
-        }, [] as string[]);
-
-        // Ensure no duplicates
-        const newTagsSet = new Set<string>([...withNewSystemTagsPreferred]);
+          newTagsSet = new Set<string>([...kept, ...tags]);
+        } else {
+          newTagsSet = new Set<string>(
+            mergeSystemTags(
+              currentTagValues,
+              tags,
+              this.DISABLED_PAGE_TAG_PREFIXES,
+            ),
+          );
+        }
 
         // Update the page tags
         const updatedTagsRes = await CXOneFetch({
