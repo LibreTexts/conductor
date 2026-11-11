@@ -107,6 +107,7 @@ import Restacker from './components/projects/Restacker';
 const Authorship = lazyWithRetry(() => import('./components/projects/Authorship'));
 import { useTypedSelector } from './state/hooks';
 import ReferenceManager from './components/projects/References';
+import ContentSources from './components/projects/ContentSources';
 
 /**
  * The project planning and internal tools system. Requires authentication to access most pages.
@@ -189,6 +190,7 @@ const Conductor = () => {
           <PrivateRoute exact path='/projects/:id/restacker' component={Restacker} />
           <PrivateRoute exact path='/projects/:id/references' component={ReferenceManager} />
           <PrivateRoute exact path='/projects/:id/authorship' component={Authorship} />
+          <PrivateRoute exact path='/projects/:id/content-sources' component={ContentSources} />
           <Route exact path='/projects/:id/analytics' component={ProjectAnalytics} /> {/* Auth handled at page level. Can be private or public*/}
           <PrivateRoute exact path='/projects/accept-invite/:id' component={AcceptProjectInviteScreen} />
           {/* <PrivateRoute exact path='/analytics/(create)?' component={AnalyticsPortal} />
