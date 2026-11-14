@@ -1,3 +1,4 @@
+import { withEndpointValidator } from "./mcp/endpoint-metadata.js";
 //
 // LibreTexts Conductor
 // middleware.js
@@ -538,7 +539,7 @@ const streamJsonBody = (req: Request, res: Response, next: NextFunction) => {
 };
 
 const validateZod = (schema: ZodObject<any>) => {
-  return async (req: Request, res: Response, next: NextFunction) => {
+  return withEndpointValidator(async (req: Request, res: Response, next: NextFunction) => {
     let validationErrors: string[] = [];
     try {
       const validationRes = await schema.safeParseAsync({
@@ -568,7 +569,7 @@ const validateZod = (schema: ZodObject<any>) => {
         errMsg: conductorErrors.err2 + ": " + validationErrors.join(", "),
       });
     }
-  };
+  }, { zodSchema: schema });
 };
 
 export default {

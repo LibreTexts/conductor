@@ -28,10 +28,14 @@ import { COMMONS_PATHS } from "../../../Platform.js";
 
 // ─── Conductor nav items ──────────────────────────────────────────────────────
 const menuItemBase =
-  "flex items-center px-3 py-2 text-base font-medium transition-colors min-h-[44px] " +
+  "flex items-center shrink-0 whitespace-nowrap px-2.5 py-2 text-base font-medium transition-colors min-h-[44px] " +
   "hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary";
 const menuItemActive = "text-primary font-semibold border-b-2 border-primary";
 const menuItemInactive = "text-text hover:text-primary";
+const navLinkNowrapStyle: React.CSSProperties = {
+  whiteSpace: "nowrap",
+  flexShrink: 0,
+};
 
 interface ConductorNavItemsProps {
   activeItem: string;
@@ -56,11 +60,15 @@ const ConductorNavItems: React.FC<ConductorNavItemsProps> = ({
   // My H5P stays hidden until authoring opens on this deployment, so
   // production shows no empty list before the Studio import.
   const h5pAuthoringEnabled = useH5PAuthoringEnabled();
+  const isSuperAdmin = useTypedSelector(
+    (state) => state.user?.isSuperAdmin === true
+  );
   return (
     <>
-      <li>
+      <li className="shrink-0" style={navLinkNowrapStyle}>
         <Link
           to="/home"
+          style={navLinkNowrapStyle}
           className={`${menuItemBase} ${activeItem === "home" ? menuItemActive : menuItemInactive}`}
           aria-current={activeItem === "home" ? "page" : undefined}
           onClick={() => setActiveItem("home")}
@@ -68,9 +76,10 @@ const ConductorNavItems: React.FC<ConductorNavItemsProps> = ({
           Home
         </Link>
       </li>
-      <li>
+      <li className="shrink-0" style={navLinkNowrapStyle}>
         <Link
           to="/projects"
+          style={navLinkNowrapStyle}
           className={`${menuItemBase} ${activeItem === "projects" ? menuItemActive : menuItemInactive}`}
           aria-current={activeItem === "projects" ? "page" : undefined}
           onClick={() => setActiveItem("projects")}
@@ -79,9 +88,10 @@ const ConductorNavItems: React.FC<ConductorNavItemsProps> = ({
         </Link>
       </li>
       {h5pAuthoringEnabled && (
-        <li>
+        <li className="shrink-0" style={navLinkNowrapStyle}>
           <Link
             to="/h5p"
+            style={navLinkNowrapStyle}
             className={`${menuItemBase} ${activeItem === "h5p" ? menuItemActive : menuItemInactive}`}
             aria-current={activeItem === "h5p" ? "page" : undefined}
             onClick={() => setActiveItem("h5p")}
@@ -90,9 +100,10 @@ const ConductorNavItems: React.FC<ConductorNavItemsProps> = ({
           </Link>
         </li>
       )}
-      <li>
+      <li className="shrink-0" style={navLinkNowrapStyle}>
         <Link
           to="/tasks"
+          style={navLinkNowrapStyle}
           className={`${menuItemBase} ${activeItem === "tasks" ? menuItemActive : menuItemInactive}`}
           aria-current={activeItem === "tasks" ? "page" : undefined}
           onClick={() => setActiveItem("tasks")}
@@ -100,9 +111,10 @@ const ConductorNavItems: React.FC<ConductorNavItemsProps> = ({
           My Tasks
         </Link>
       </li>
-      <li>
+      <li className="shrink-0" style={navLinkNowrapStyle}>
         <Link
           to="/alerts"
+          style={navLinkNowrapStyle}
           className={`${menuItemBase} ${activeItem === "alerts" ? menuItemActive : menuItemInactive}`}
           aria-current={activeItem === "alerts" ? "page" : undefined}
           onClick={() => setActiveItem("alerts")}
@@ -110,6 +122,19 @@ const ConductorNavItems: React.FC<ConductorNavItemsProps> = ({
           My Alerts
         </Link>
       </li>
+      {isSuperAdmin && (
+        <li className="shrink-0" style={navLinkNowrapStyle}>
+          <Link
+            to="/insights"
+            style={navLinkNowrapStyle}
+            className={`${menuItemBase} ${activeItem === "insights" ? menuItemActive : menuItemInactive}`}
+            aria-current={activeItem === "insights" ? "page" : undefined}
+            onClick={() => setActiveItem("insights")}
+          >
+            Insights
+          </Link>
+        </li>
+      )}
     </>
   );
 };
@@ -137,7 +162,11 @@ const Navbar: React.FC<{}> = () => {
     if (pathname.startsWith("/store")) {
       setContext("store");
     }
-    else if (pathname.startsWith("/support") || pathname.startsWith("/insight")) {
+    else if (
+      pathname.startsWith("/support") ||
+      pathname === "/insight" ||
+      pathname.startsWith("/insight/")
+    ) {
       setContext("support");
     }
     else if (pathname === "/" || COMMONS_PATHS.some((path) => pathname.startsWith(path))) {
@@ -156,6 +185,7 @@ const Navbar: React.FC<{}> = () => {
     else if (p.startsWith("/h5p")) setActiveItem("h5p");
     else if (p.includes("/tasks")) setActiveItem("tasks");
     else if (p.includes("/alerts")) setActiveItem("alerts");
+    else if (p.startsWith("/insights")) setActiveItem("insights");
     else setActiveItem("");
   }, [location, context]);
 

@@ -129,15 +129,22 @@ const Platform = () => {
 
   useEffect(() => {
     if (window && document) {
+      const container = document.getElementById("support-widget-container");
+      if (container && container.childElementCount > 0) {
+        return;
+      }
+      const existingScript = document.querySelector(
+        'script[src="https://cdn.libretexts.net/libretexts-support-widget.min.js"]'
+      );
+      if (existingScript) {
+        return;
+      }
+
       const script = document.createElement("script");
       const body = document.getElementsByTagName("body")[0];
       script.src =
         "https://cdn.libretexts.net/libretexts-support-widget.min.js";
       body.appendChild(script);
-
-      return () => {
-        body.removeChild(script);
-      };
     }
   }, []);
 

@@ -2,7 +2,12 @@ import logger from "../logger.js";
 import { z } from "zod";
 import {
   AddKbImageValidator,
+  AgentDeleteSessionValidator,
+  AgentMessageFeedbackValidator,
   AgentQueryLangGraphValidator,
+  AgentSpeakValidator,
+  AgentToggleServerValidator,
+  AgentToggleToolValidator,
   CreateKBFeaturedPageValidator,
   CreateKBFeaturedVideoValidator,
   CreateKBPageValidator,
@@ -36,11 +41,20 @@ import {
 import { assembleUrl } from "../util/helpers.js";
 import { addHeadingIds } from "../util/kb-headings.js";
 import { sanitizeRichHtml } from "../util/sanitize-html.js";
+import { DEFAULT_AGENT_VOICE, resolveAgentVoice, synthesizeAgentSpeech } from "../util/agentSpeech.js";
 import axios from "axios";
+import FormData from "form-data";
 import projectFilesAPI from "./projectfiles.js";
-import OpenAI from 'openai';
+import OpenAI, { toFile } from 'openai';
+import dotenv from "dotenv";
 import { qdrantService } from './services/qdrant.js';
 import { agentService } from "./services/agent.js";
+import { mcpNetworkManager } from "../mcp/index.js";
+
+function getEnvKey(name: string): string | undefined {
+  dotenv.config({ override: true });
+  return process.env[name]?.trim();
+}
 
 // Initialize OpenAI client
 const openai = new OpenAI({
@@ -1259,6 +1273,36 @@ function _generatePageSlug(title: string, userInput?: string) {
 //   }
 // }
 
+async function requireVerifiedInstructor(
+  req: ZodReqWithOptionalUser<any>,
+  res: Response,
+  next: NextFunction
+) {
+  try {
+    const userUUID = req.user?.decoded?.uuid;
+    if (!userUUID) {
+      return res.status(401).send({
+        err: true,
+        errMsg: conductorErrors.err5,
+      });
+    }
+    const user = await User.findOne(
+      { uuid: { $eq: userUUID } },
+      { _id: 0, verifiedInstructor: 1 }
+    ).lean();
+    if (user?.verifiedInstructor !== true) {
+      return res.status(403).send({
+        err: true,
+        errMsg: conductorErrors.err94,
+      });
+    }
+    return next();
+  } catch (err) {
+    logger.error({ err }, "requireVerifiedInstructor failed");
+    return conductor500Err(res);
+  }
+}
+
 async function createSessionHandler(req: ZodReqWithOptionalUser<{}>, res: Response) {
   try {
     const userId = req.user?.decoded?.uuid;
@@ -1279,38 +1323,369 @@ async function createSessionHandler(req: ZodReqWithOptionalUser<{}>, res: Respon
   }
 }
 
-async function agentQueryLangGraph(req: z.infer<typeof AgentQueryLangGraphValidator>, res: Response) {
+async function getUserAgentSessionsHandler(req: ZodReqWithOptionalUser<{}>, res: Response) {
   try {
-    const { query, sessionId } = req.body;
+    const userId = req.user?.decoded?.uuid;
+    if (!userId) {
+      return res.send({ err: false, sessions: [] });
+    }
+    const sessions = await agentService.getUserSessions(userId);
+    return res.send({ err: false, sessions });
+  } catch (err) {
+    logger.error({ err }, "Error in getUserAgentSessionsHandler");
+    return conductor500Err(res);
+  }
+}
 
-    if (!query || typeof query !== 'string') {
+async function deleteAgentSessionHandler(
+  req: ZodReqWithOptionalUser<z.infer<typeof AgentDeleteSessionValidator>>,
+  res: Response
+) {
+  try {
+    const { sessionId } = req.params;
+    const userId = req.user?.decoded?.uuid;
+    await agentService.softDeleteSession(sessionId, userId);
+    return res.send({ err: false, sessionId, is_deleted: true });
+  } catch (err) {
+    logger.error({ err }, "Error in deleteAgentSessionHandler");
+    return conductor500Err(res);
+  }
+}
+
+async function recordAgentMessageFeedbackHandler(
+  req: ZodReqWithOptionalUser<z.infer<typeof AgentMessageFeedbackValidator>>,
+  res: Response
+) {
+  try {
+    const { sessionId } = req.params;
+    const { messageIndex, feedback } = req.body;
+    await agentService.recordMessageFeedback(sessionId, messageIndex, feedback);
+    return res.send({ err: false, sessionId, messageIndex, feedback });
+  } catch (err) {
+    logger.error({ err }, "Error in recordAgentMessageFeedbackHandler");
+    return conductor500Err(res);
+  }
+}
+
+async function agentQueryLangGraph(
+  req: ZodReqWithOptionalUser<z.infer<typeof AgentQueryLangGraphValidator>>,
+  res: Response
+) {
+  const wantsStream =
+    req.query?.stream === "true" ||
+    String(req.headers.accept || "").includes("text/event-stream");
+
+  try {
+    const { query, sessionId, screenContext } = req.body;
+    const userId = req.user?.decoded?.uuid;
+    const userCookie = req.headers.cookie;
+
+    if (!query || typeof query !== "string") {
       return res.status(400).send({
         err: true,
-        msg: "Query is required and must be a string"
+        msg: "Query is required and must be a string",
       });
     }
 
-    if (!sessionId || typeof sessionId !== 'string') {
+    if (!sessionId || typeof sessionId !== "string") {
       return res.status(400).send({
         err: true,
-        msg: "SessionId is required and must be a string"
+        msg: "SessionId is required and must be a string",
       });
+    }
+
+    if (wantsStream) {
+      res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+      res.setHeader("Cache-Control", "no-cache, no-transform");
+      res.setHeader("Connection", "keep-alive");
+      res.setHeader("X-Accel-Buffering", "no");
+      if (typeof (res as any).flushHeaders === "function") {
+        (res as any).flushHeaders();
+      }
+
+      const sendSse = (payload: Record<string, any>) => {
+        if (!res.writableEnded) {
+          res.write(`data: ${JSON.stringify(payload)}\n\n`);
+          if (typeof (res as any).flush === "function") {
+            (res as any).flush();
+          }
+        }
+      };
+
+      const response = await agentService.queryWithLangGraph(
+        query,
+        sessionId,
+        undefined,
+        userId,
+        userCookie,
+        (traceEvent) => {
+          sendSse(traceEvent);
+        },
+        screenContext
+      );
+
+      // Strip tokenUsage from the instructor-facing widget payload (stored in DB for SuperAdmin /insights only)
+      const { tokenUsage: _omitTokens, ...publicResponse } = response;
+      sendSse({
+        type: "done",
+        err: false,
+        ...publicResponse,
+      });
+      return res.end();
     }
 
     const response = await agentService.queryWithLangGraph(
       query,
-      sessionId
+      sessionId,
+      undefined,
+      userId,
+      userCookie,
+      undefined,
+      screenContext
     );
+
+    const { tokenUsage: _omitTokens, ...publicResponse } = response;
+    return res.send({
+      err: false,
+      ...publicResponse,
+    });
+  } catch (error) {
+    logger.error({ err: error }, "LangGraph agent query error");
+    logger.error({ err: error }, "agentQueryLangGraph failed");
+    if (wantsStream && res.headersSent) {
+      if (!res.writableEnded) {
+        res.write(
+          `data: ${JSON.stringify({
+            type: "error",
+            err: true,
+            errMsg: "Failed to run agent query.",
+          })}\n\n`
+        );
+        res.end();
+      }
+      return;
+    }
+    return conductor500Err(res);
+  }
+}
+
+async function resolveAgentApprovalHandler(req: Request, res: Response) {
+  try {
+    const userId = (req as any).user?.decoded?.uuid;
+    if (!userId) return res.status(401).send({ err: true, errMsg: "Sign in to respond to this approval." });
+    const result = await agentService.resolveApproval(req.params.approvalId, req.body.approved, userId, req.headers.cookie);
+    const { tokenUsage: _omitTokens, ...publicResult } = result;
+    return res.send({ err: false, ...publicResult });
+  } catch (error: any) {
+    logger.warn({ err: error }, "Agent approval could not be resolved");
+    return res.status(409).send({ err: true, errMsg: "This approval is unavailable or already being handled. Refresh the conversation to check its status." });
+  }
+}
+
+async function getAgentCapabilitiesHandler(_req: Request, res: Response) {
+  try {
+    await mcpNetworkManager.ensureSynced();
+    const screen = mcpNetworkManager.isLocalToolEnabled("read_current_screen");
+    res.send({ err: false, screenSharing: { enabled: screen.enabled } });
+  } catch (error) {
+    logger.error({ err: error }, "getAgentCapabilitiesHandler failed");
+    res.status(503).send({ err: true, screenSharing: { enabled: false } });
+  }
+}
+
+async function getAgentNetworkHandler(_req: Request, res: Response) {
+  try {
+    const network = await mcpNetworkManager.getNetworkState();
+    return res.send({
+      err: false,
+      network,
+    });
+  } catch (error) {
+    logger.error({ err: error }, "getAgentNetworkHandler failed");
+    return conductor500Err(res);
+  }
+}
+
+async function getAgentAnalyticsHandler(_req: Request, res: Response) {
+  try {
+    const analytics = await agentService.getAllAnalytics();
+    return res.send({
+      err: false,
+      ...analytics,
+    });
+  } catch (error) {
+    logger.error({ err: error }, "getAgentAnalyticsHandler failed");
+    return conductor500Err(res);
+  }
+}
+
+async function toggleAgentNetworkServerHandler(
+  req: ZodReqWithOptionalUser<z.infer<typeof AgentToggleServerValidator>>,
+  res: Response
+) {
+  try {
+    const { serverName, enabled } = req.body;
+    const network = await mcpNetworkManager.setServerEnabled(
+      serverName,
+      enabled
+    );
+    return res.send({
+      err: false,
+      network,
+    });
+  } catch (error) {
+    logger.error({ err: error }, "toggleAgentNetworkServerHandler failed");
+    return conductor500Err(res);
+  }
+}
+
+async function toggleAgentNetworkToolHandler(
+  req: ZodReqWithOptionalUser<z.infer<typeof AgentToggleToolValidator>>,
+  res: Response
+) {
+  try {
+    const { toolName, enabled } = req.body;
+    const network = await mcpNetworkManager.setToolEnabled(toolName, enabled);
+    return res.send({
+      err: false,
+      network,
+    });
+  } catch (error) {
+    logger.error({ err: error }, "toggleAgentNetworkToolHandler failed");
+    return conductor500Err(res);
+  }
+}
+
+function agentAudioUploadHandler(req: Request, res: Response, next: NextFunction) {
+  const upload = multer({
+    storage: multer.memoryStorage(),
+    limits: {
+      files: 1,
+      fileSize: 25 * 1024 * 1024, // 25MB max for OpenAI audio transcription
+    },
+  }).single("audio");
+
+  return upload(req, res, (err) => {
+    if (err) {
+      logger.error({ err }, "agentAudioUploadHandler error");
+      return res.status(400).send({
+        err: true,
+        errMsg: "Failed to upload audio recording.",
+      });
+    }
+    return next();
+  });
+}
+
+async function agentTranscribeAudio(req: Request & { file?: Express.Multer.File }, res: Response) {
+  try {
+    const audioFile = req.file;
+    if (!audioFile || !audioFile.buffer || audioFile.buffer.length === 0) {
+      return res.status(400).send({
+        err: true,
+        errMsg: "No audio file provided.",
+      });
+    }
+
+    const ext = audioFile.mimetype?.includes("mp4")
+      ? "m4a"
+      : audioFile.mimetype?.includes("ogg")
+      ? "ogg"
+      : audioFile.mimetype?.includes("wav")
+      ? "wav"
+      : "webm";
+
+    const uploadableFile = await toFile(
+      audioFile.buffer,
+      `benny-voice.${ext}`,
+      { type: audioFile.mimetype || "audio/webm" }
+    );
+
+    logger.info(
+      { bytes: audioFile.buffer.length, mime: audioFile.mimetype },
+      "Transcribing audio buffer with gpt-transcribe"
+    );
+
+    const transcriptionRequest = {
+      file: uploadableFile,
+      model: "gpt-transcribe",
+      prompt:
+        "An instructor speaking to Benny about LibreTexts Conductor, LibreTexts libraries, textbooks, and course projects.",
+    };
+    const result = await openai.audio.transcriptions.create(transcriptionRequest, {
+      body: { ...transcriptionRequest, languages: ["en"] },
+    });
+
+    const transcriptionText = result.text?.trim() || "";
+    logger.info({ characters: transcriptionText.length }, "gpt-transcribe completed");
 
     return res.send({
       err: false,
-      ...response,
+      text: transcriptionText,
+    });
+  } catch (error) {
+    logger.error({ err: error }, "agentTranscribeAudio failed");
+    return conductor500Err(res);
+  }
+}
+
+async function agentSpeakText(
+  req: ZodReqWithOptionalUser<z.infer<typeof AgentSpeakValidator>>,
+  res: Response
+) {
+  const controller = new AbortController();
+  const onClose = () => controller.abort();
+  res.once("close", onClose);
+  try {
+    const isSuperAdmin = authAPI.checkHasRole(
+      req.user,
+      "libretexts",
+      "superadmin"
+    );
+    const {
+      text,
+      voice: requestedVoice = DEFAULT_AGENT_VOICE,
+      styleInstructions,
+    } = req.body;
+    // Keep the default voice consistent with the client; translate older voice IDs.
+    const voice = isSuperAdmin ? resolveAgentVoice(requestedVoice) : DEFAULT_AGENT_VOICE;
+    const activeInstructions = isSuperAdmin ? styleInstructions : undefined;
+
+    // Strip markdown formatting so TTS reads cleanly and naturally
+    const cleanText = text
+      .replace(/```[\s\S]*?```/g, "")
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/[#*_~>•]/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 4000);
+
+    if (!cleanText) {
+      return res.status(400).send({
+        err: true,
+        errMsg: "No speakable text provided.",
+      });
+    }
+
+    const audioBuffer = await synthesizeAgentSpeech(openai, {
+      text: cleanText,
+      voice,
+      styleInstructions: activeInstructions,
+      signal: controller.signal,
     });
 
+    if (controller.signal.aborted) return;
+    res.setHeader("Content-Type", "audio/wav");
+    res.setHeader("Content-Length", audioBuffer.length.toString());
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(200).send(audioBuffer);
   } catch (error) {
-    logger.error({ err: error }, 'LangGraph agent query error');
-    logger.error({ err: error }, "agentQueryLangGraph failed");
+    if (controller.signal.aborted) return;
+    logger.error({ err: error }, "agentSpeakText failed");
     return conductor500Err(res);
+  } finally {
+    res.off("close", onClose);
   }
 }
 
@@ -1336,6 +1711,19 @@ export default {
   getQdrantStatus,
   createSinglePageEmbedding,
   // queryWithToolsHandler,
+  requireVerifiedInstructor,
   createSessionHandler,
+  getUserAgentSessionsHandler,
+  deleteAgentSessionHandler,
+  recordAgentMessageFeedbackHandler,
   agentQueryLangGraph,
+  resolveAgentApprovalHandler,
+  getAgentCapabilitiesHandler,
+  getAgentNetworkHandler,
+  getAgentAnalyticsHandler,
+  toggleAgentNetworkServerHandler,
+  toggleAgentNetworkToolHandler,
+  agentAudioUploadHandler,
+  agentTranscribeAudio,
+  agentSpeakText,
 };

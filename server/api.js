@@ -1,3 +1,7 @@
+import * as insightsAdmin from "./api/insights-agent.js";
+import { registerApiRouter } from "./mcp/endpoint-inventory.js";
+import { captureLegacyValidatorSource } from "./mcp/endpoint-metadata.js";
+import { validateCreateProject, validateUpdateProjectText, keepValidatedProjectText } from "./api/validators/project-writes.js";
 /**
  * @file Defines all routes for the Conductor API.
  * @author LibreTexts <info@libretexts.org>
@@ -89,6 +93,12 @@ import * as ReferenceValidators from "./api/validators/Reference.js";
 import referenceAPI from "./api/reference.js";
 import * as AuthorshipValidators from "./api/validators/Authorship.js";
 import authorshipAPI from "./api/authorship.js";
+
+// Capture validator evidence once at route setup; request validation is unchanged.
+for (const api of [CIDDescriptorsAPI, adoptionReportAPI, alertsAPI, analyticsAPI,
+  announcementAPI, apiClientsAPI, assetTagFrameworkAPI, authAPI, centralIdentityAPI,
+  msgAPI, orgEventsAPI, orgsAPI, peerReviewAPI, projectsAPI, storeAPI, tasksAPI,
+  transFeedbackAPI, usersAPI]) captureLegacyValidatorSource(api);
 
 const corsMiddleware = cors({
   origin(origin, callback) {
@@ -2439,7 +2449,11 @@ router
 /* Projects */
 router
   .route("/projects/all")
-  .get(authAPI.verifyRequest, projectsAPI.getUserProjects);
+  .get(
+    authAPI.verifyRequest,
+    middleware.validateZod(ProjectValidators.userProjectListSchema),
+    projectsAPI.getUserProjects
+  );
 
 router
   .route("/projects/flagged")
@@ -2447,11 +2461,19 @@ router
 
 router
   .route("/projects/pinned")
-  .get(authAPI.verifyRequest, projectsAPI.getUserPinnedProjects);
+  .get(
+    authAPI.verifyRequest,
+    middleware.validateZod(ProjectValidators.userProjectListSchema),
+    projectsAPI.getUserPinnedProjects
+  );
 
 router
   .route("/projects/recent")
-  .get(authAPI.verifyRequest, projectsAPI.getRecentProjects);
+  .get(
+    authAPI.verifyRequest,
+    middleware.validateZod(ProjectValidators.userProjectListSchema),
+    projectsAPI.getRecentProjects
+  );
 
 router
   .route("/projects/available")
@@ -2504,8 +2526,7 @@ router
   .get(
     authAPI.verifyRequest,
     authAPI.getUserAttributes,
-    projectsAPI.validate("getProjectTeam"),
-    middleware.checkValidationErrors,
+    middleware.validateZod(ProjectValidators.getProjectTeamSchema),
     projectsAPI.getProjectTeam
   )
   .post(
@@ -2807,17 +2828,25 @@ router
     projectsAPI.findByBook
   );
 
+router.route("/project/text").patch(
+  authAPI.verifyRequest,
+  authAPI.getUserAttributes,
+  validateUpdateProjectText(),
+  middleware.checkValidationErrors,
+  keepValidatedProjectText,
+  projectsAPI.updateProject
+);
+
 router
   .route("/project/:projectID?")
   .get(
     authAPI.optionalVerifyRequest,
-    projectsAPI.validate("getProject"),
-    middleware.checkValidationErrors,
+    middleware.validateZod(ProjectValidators.getProjectSchema),
     projectsAPI.getProject
   )
   .post(
     authAPI.verifyRequest,
-    projectsAPI.validate("createProject"),
+    validateCreateProject(),
     middleware.checkValidationErrors,
     projectsAPI.createProject
   )
@@ -3728,18 +3757,124 @@ router
 router
   .route("/agent/create-session")
   .post(
-    authAPI.optionalVerifyRequest,
-    authAPI.optionalGetUserAttributes,
+    authAPI.verifyRequest,
+    authAPI.getUserAttributes,
+    kbAPI.requireVerifiedInstructor,
     kbAPI.createSessionHandler
+  );
+
+router
+  .route("/agent/sessions")
+  .get(
+    authAPI.verifyRequest,
+    authAPI.getUserAttributes,
+    kbAPI.requireVerifiedInstructor,
+    kbAPI.getUserAgentSessionsHandler
+  );
+
+router
+  .route("/agent/session/:sessionId")
+  .delete(
+    authAPI.verifyRequest,
+    authAPI.getUserAttributes,
+    kbAPI.requireVerifiedInstructor,
+    middleware.validateZod(kbValidators.AgentDeleteSessionValidator),
+    kbAPI.deleteAgentSessionHandler
+  );
+
+router
+  .route("/agent/session/:sessionId/feedback")
+  .post(
+    authAPI.verifyRequest,
+    authAPI.getUserAttributes,
+    kbAPI.requireVerifiedInstructor,
+    middleware.validateZod(kbValidators.AgentMessageFeedbackValidator),
+    kbAPI.recordAgentMessageFeedbackHandler
   );
 
 router
   .route("/agent/query-langgraph")
   .post(
-    authAPI.optionalVerifyRequest,
-    authAPI.optionalGetUserAttributes,
+    authAPI.verifyRequest,
+    authAPI.getUserAttributes,
+    kbAPI.requireVerifiedInstructor,
     middleware.validateZod(kbValidators.AgentQueryLangGraphValidator),
     kbAPI.agentQueryLangGraph
+  );
+
+router
+  .route("/agent/transcribe")
+  .post(
+    authAPI.verifyRequest,
+    authAPI.getUserAttributes,
+    kbAPI.requireVerifiedInstructor,
+    kbAPI.agentAudioUploadHandler,
+    kbAPI.agentTranscribeAudio
+  );
+
+router
+  .route("/agent/speak")
+  .post(
+    authAPI.verifyRequest,
+    authAPI.getUserAttributes,
+    kbAPI.requireVerifiedInstructor,
+    middleware.validateZod(kbValidators.AgentSpeakValidator),
+    kbAPI.agentSpeakText
+  );
+
+router.route("/agent/approval/:approvalId").post(
+  authAPI.verifyRequest,
+  authAPI.getUserAttributes,
+  kbAPI.requireVerifiedInstructor,
+  middleware.validateZod(kbValidators.AgentApprovalValidator),
+  kbAPI.resolveAgentApprovalHandler
+);
+
+router
+  .route("/agent/capabilities")
+  .get(
+    authAPI.verifyRequest,
+    authAPI.getUserAttributes,
+    kbAPI.requireVerifiedInstructor,
+    kbAPI.getAgentCapabilitiesHandler
+  );
+
+router
+  .route("/agent/network")
+  .get(
+    authAPI.verifyRequest,
+    authAPI.getUserAttributes,
+    authAPI.checkHasRoleMiddleware("libretexts", "superadmin"),
+    kbAPI.getAgentNetworkHandler
+  );
+
+router
+  .route("/agent/analytics")
+  .get(
+    authAPI.verifyRequest,
+    authAPI.getUserAttributes,
+    authAPI.checkHasRoleMiddleware("libretexts", "superadmin"),
+    kbAPI.getAgentAnalyticsHandler
+  );
+
+router
+  .route("/agent/network/server")
+  .patch(
+    authAPI.verifyRequest,
+    authAPI.getUserAttributes,
+    authAPI.checkHasRoleMiddleware("libretexts", "superadmin"),
+    middleware.validateZod(kbValidators.AgentToggleServerValidator),
+    kbAPI.toggleAgentNetworkServerHandler
+  );
+
+router
+  .route("/agent/network/tool")
+  .patch(
+    authAPI.verifyRequest,
+    authAPI.getUserAttributes,
+    authAPI.checkHasRoleMiddleware("libretexts", "superadmin"),
+    middleware.validateZod(kbValidators.AgentToggleToolValidator),
+    kbAPI.toggleAgentNetworkToolHandler
   );
 
 router.route('/shapeshift/jobs').get(
@@ -4252,4 +4387,12 @@ router.route("/reference/projects/:projectID").get(
 );
 
 
+const insightsAdminAuth = [authAPI.verifyRequest, authAPI.getUserAttributes, authAPI.checkHasRoleMiddleware("libretexts", "superadmin")];
+router.route("/agent/admin/session").get(...insightsAdminAuth, middleware.validateZod(insightsAdmin.adminSessionInput), insightsAdmin.session);
+router.route("/agent/admin/chat").post(...insightsAdminAuth, middleware.validateZod(insightsAdmin.adminChatInput), insightsAdmin.chat);
+router.route("/agent/admin/proposals/:proposalId/decision").post(...insightsAdminAuth, middleware.validateZod(insightsAdmin.adminDecisionInput), insightsAdmin.decision);
+router.route("/agent/admin/endpoints").get(...insightsAdminAuth, insightsAdmin.inventory);
+router.route("/agent/admin/endpoints/reindex").post(...insightsAdminAuth, insightsAdmin.reindex);
+
+registerApiRouter(router);
 export default router;

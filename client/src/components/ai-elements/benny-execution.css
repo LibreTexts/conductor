@@ -1,0 +1,74 @@
+.benny-confirmation[data-slot="item"] {
+  display: block;
+  container-type: inline-size;
+  width: 100%;
+  min-width: 0;
+  margin-top: 8px;
+  padding: 16px;
+  border: 1px solid #e4e4e7;
+  border-radius: 16px;
+  background: #fff;
+  color: #18181b;
+}
+
+.benny-confirmation-header {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+}
+
+.benny-confirmation-icon { width: 18px; height: 18px; margin-top: 2px; color: #71717a; }
+.benny-confirmation-copy { min-width: 0; }
+.benny-confirmation-title { font-size: 14px; line-height: 1.45; font-weight: 500; }
+.benny-confirmation-description {
+  margin: 4px 0 0 !important;
+  color: #71717a;
+  font-size: 12px;
+  line-height: 1.6;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.benny-confirmation-actions { display: flex; align-self: center; gap: 8px; }
+.benny-confirmation-actions button {
+  padding: 6px 13px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1.5;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.benny-confirmation-deny { border: 1px solid #d4d4d8; background: #fff; color: #27272a; }
+.benny-confirmation-deny:hover { background: #f4f4f5; }
+.benny-confirmation-approve { border: 1px solid #18181b; background: #18181b; color: #fff; }
+.benny-confirmation-approve:hover { background: #3f3f46; }
+.benny-confirmation-actions button:focus-visible,
+.benny-confirmation-details summary:focus-visible { outline: 2px solid #71717a; outline-offset: 3px; }
+.benny-confirmation-actions button:disabled { opacity: .45; cursor: not-allowed; }
+
+.benny-confirmation-details { margin: 10px 0 0 30px; }
+.benny-confirmation-details summary { display: flex; align-items: center; gap: 6px; width: fit-content; color: #71717a; font-size: 11px; cursor: pointer; list-style: none; border-radius: 3px; }
+.benny-confirmation-details summary::-webkit-details-marker { display: none; }
+.benny-confirmation-details summary > span { display: inline-block; font-size: 16px; line-height: 1; }
+.benny-confirmation-details[open] summary > span { transform: rotate(90deg); }
+.benny-confirmation-detail-body { margin-top: 12px; border-top: 1px solid #e4e4e7; padding-top: 12px; }
+.benny-confirmation-action + .benny-confirmation-action { margin-top: 12px; padding-top: 12px; border-top: 1px solid #e4e4e7; }
+.benny-confirmation-full-intent { margin: 0 0 8px !important; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.benny-confirmation-tool { font-size: 10px; color: #71717a; overflow-wrap: anywhere; }
+.benny-confirmation-action dl { margin: 12px 0 0 !important; font-size: 12px; }
+.benny-confirmation-action dl > div { display: grid; grid-template-columns: minmax(65px, .7fr) minmax(0, 1.3fr); gap: 12px; margin-top: 8px; }
+.benny-confirmation-action dt { color: #71717a; font-weight: 400; overflow-wrap: anywhere; }
+.benny-confirmation-action dd { margin: 0 !important; white-space: pre-wrap; overflow-wrap: anywhere; }
+.benny-confirmation-expiry { margin-top: 12px; color: #71717a; font-size: 10px; }
+.benny-confirmation-error { margin: 12px 0 0 !important; font-size: 12px; color: #b91c1c; }
+
+@container (max-width: 360px) {
+  .benny-confirmation-header { grid-template-columns: 18px minmax(0, 1fr); }
+  .benny-confirmation-actions { grid-column: 2; }
+}
