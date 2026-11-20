@@ -97,6 +97,8 @@ const CXOneTemplates = {
     <p class="mt-script-comment">Code for Glossarizer</p>
     <pre class="script">template('DynamicGlossary/Activate');</pre>
   `,
+  POST_ConductorGlossaryLayout:
+  ` {{template.AddGlossary()}} `,
   POST_DynamicIndexLayout: `
     <p class="mt-script-comment">Dynamic Index</p><pre class="script">template('DynamicIndex');</pre>
     <p class="template:tag-insert"><em>Tags recommended by the template: </em><a href="#">article:topic</a><a href="#">showtoc:no</a><a href="#">printoptions:no-header</a><a href="#">columns:three</a></p>
