@@ -2178,7 +2178,7 @@ export default class BookService {
         {
           path: assembleUrl([basePath, '20%3A_Glossary']),
           contents: `
-        ${CXOne.Templates.POST_DynamicGlossaryLayout}
+        ${CXOne.Templates.POST_ConductorGlossaryLayout}
         \n<p class="template:tag-insert"><em>Tags recommended by the template: </em><a href="#">article:topic</a><a href="#">showtoc:no</a><a href="#">printoptions:no-header</a><a href="#">columns:three</a></p>
         `,
           title: 'Glossary',
