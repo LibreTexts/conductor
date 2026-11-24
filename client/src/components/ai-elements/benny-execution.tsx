@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { IconBolt, IconCheck, IconCompass, IconDeviceDesktop, IconFileCode, IconLoader2, IconShieldCheck, IconUserCheck, IconX } from "@tabler/icons-react";
 import type { AgentApprovalCard } from "../../api";
 import { Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceIcon, TraceLine, TraceTitle } from "../ui/trace";
-import { Item } from "../ui/item";
+import { Card } from "@libretexts/davis-react";
 import "./benny-execution.css";
 
 // shadcn AI Elements patterns, adapted to Benny's existing events and approval API.
@@ -113,39 +113,41 @@ export function Confirmation({ approval, busy, processing, error, onDecision }: 
   const title = approval.actions.length === 1 && firstAction
     ? `${actionLabel(firstAction.toolName)}?` : `Approve ${approval.actions.length} actions?`;
   return (
-    <Item variant="outline" role="region" aria-label="Action approval" aria-busy={processing} className="benny-confirmation">
-      <div className="benny-confirmation-header">
-        <IconShieldCheck className="benny-confirmation-icon" aria-hidden="true" />
-        <div className="benny-confirmation-copy">
-          <div className="benny-confirmation-title">{title}</div>
-          <p className="benny-confirmation-description" title={firstAction?.intent}>
-            {expired ? "Approval expired. Submit a new request to continue."
-              : approval.actions.length === 1 ? firstAction?.intent : "Review the proposed changes before proceeding."}
-          </p>
+    <div role="region" aria-label="Action approval" aria-busy={processing} className="w-full min-w-0">
+      <Card variant="outline" padding="none" className="benny-confirmation">
+        <div className="benny-confirmation-header">
+          <IconShieldCheck className="benny-confirmation-icon" aria-hidden="true" />
+          <div className="benny-confirmation-copy">
+            <div className="benny-confirmation-title">{title}</div>
+            <p className="benny-confirmation-description" title={firstAction?.intent}>
+              {expired ? "Approval expired. Submit a new request to continue."
+                : approval.actions.length === 1 ? firstAction?.intent : "Review the proposed changes before proceeding."}
+            </p>
+          </div>
+          <div className="benny-confirmation-actions">
+            <button type="button" disabled={busy} onClick={() => onDecision(approval.id, false)} className="benny-confirmation-deny">Deny</button>
+            <button type="button" disabled={busy || expired} onClick={() => onDecision(approval.id, true)} className="benny-confirmation-approve">{processing ? "Processing…" : "Approve"}</button>
+          </div>
         </div>
-        <div className="benny-confirmation-actions">
-          <button type="button" disabled={busy} onClick={() => onDecision(approval.id, false)} className="benny-confirmation-deny">Deny</button>
-          <button type="button" disabled={busy || expired} onClick={() => onDecision(approval.id, true)} className="benny-confirmation-approve">{processing ? "Processing…" : "Approve"}</button>
-        </div>
-      </div>
-      <details className="benny-confirmation-details">
-        <summary><span aria-hidden="true">›</span> View details</summary>
-        <div className="benny-confirmation-detail-body">
-          {approval.actions.map((action, index) => <div key={index} className="benny-confirmation-action">
-            {approval.actions.length > 1 && <div className="benny-confirmation-title">{actionLabel(action.toolName)}</div>}
-            <p className="benny-confirmation-full-intent">{action.intent}</p>
-            <div className="benny-confirmation-tool">{action.serverName} · {action.toolName}</div>
-            <dl>
-              {Object.entries(action.parameters).map(([key, value]) => <div key={key}>
-                <dt>{key}</dt>
-                <dd>{typeof value === "string" ? value || "(empty — clear this field)" : JSON.stringify(value, null, 2)}</dd>
-              </div>)}
-            </dl>
-          </div>)}
-          {Number.isFinite(expires) && <div className="benny-confirmation-expiry">Expires {new Date(expires).toLocaleTimeString()}.</div>}
-        </div>
-      </details>
-      {error && <p role="alert" className="benny-confirmation-error">{error}</p>}
-    </Item>
+        <details className="benny-confirmation-details">
+          <summary><span aria-hidden="true">›</span> View details</summary>
+          <div className="benny-confirmation-detail-body">
+            {approval.actions.map((action, index) => <div key={index} className="benny-confirmation-action">
+              {approval.actions.length > 1 && <div className="benny-confirmation-title">{actionLabel(action.toolName)}</div>}
+              <p className="benny-confirmation-full-intent">{action.intent}</p>
+              <div className="benny-confirmation-tool">{action.serverName} · {action.toolName}</div>
+              <dl>
+                {Object.entries(action.parameters).map(([key, value]) => <div key={key}>
+                  <dt>{key}</dt>
+                  <dd>{typeof value === "string" ? value || "(empty — clear this field)" : JSON.stringify(value, null, 2)}</dd>
+                </div>)}
+              </dl>
+            </div>)}
+            {Number.isFinite(expires) && <div className="benny-confirmation-expiry">Expires {new Date(expires).toLocaleTimeString()}.</div>}
+          </div>
+        </details>
+        {error && <p role="alert" className="benny-confirmation-error">{error}</p>}
+      </Card>
+    </div>
   );
 }
