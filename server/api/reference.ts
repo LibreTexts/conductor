@@ -545,9 +545,11 @@ const sendPublicNotFound = (res: Response) =>
   });
 
 /**
- * Public (library script, which never has auth context). Served for any book
- * with a project, published or not: reference data is deliberately public.
- * Editing stays member-only on the `/projects/...` routes.
+ * Public (library script). Served for any book linked to a Conductor project,
+ * Commons-listed or not (Workbench/Sandbox), so authors can check citations
+ * and bibliography on the library page — the same rule as the glossary's
+ * public routes. Editing stays member-only on the `/projects/...` routes, and
+ * reusing references across projects (search) stays Commons-only.
  */
 async function getReferencePageDetails(
   req: ZodReqWithOptionalUser<
@@ -628,7 +630,7 @@ async function getReferencePageDetails(
   }
 }
 
-/** Public (library script); served for any book, like getReferencePageDetails. */
+/** Public (library script); same rule as getReferencePageDetails. */
 async function getReferenceItems(
   req: ZodReqWithOptionalUser<z.infer<typeof GetReferenceProjectsSchema>>,
   res: Response,
