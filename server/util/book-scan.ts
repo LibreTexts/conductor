@@ -159,7 +159,15 @@ export class BookPageScanner {
     const refs: { library: string; pageID: string; tags: string[] }[] = [];
     for (const classname of classnames) {
       const [, refLibrary, refPageID] = classname.split("-");
-      refs.push({ library: refLibrary, pageID: refPageID, tags: await this.getTags(refLibrary, refPageID) });
+      try {
+        refs.push({ library: refLibrary, pageID: refPageID, tags: await this.getTags(refLibrary, refPageID) });
+      } catch (err) {
+        // A class pointing at a deleted or invalid page would otherwise fail the whole page,
+        // in both tools. Skip just that reference. Other errors (timeouts, resets) still
+        // throw, so the page is retried and no license or credit is dropped silently.
+        if (!isMissingPageError(err)) throw err;
+        scanLog.warn({ err, pageID, refLibrary, refPageID }, "Skipped unreadable reused-content reference");
+      }
     }
 
     const transclusion = await this.detectTransclusion(library, pageID, pageTags);
@@ -228,6 +236,16 @@ export class BookPageScanner {
  * Retries transient library failures with growing waits (60s, then 120s), as the Restacker
  * always has: the library can stay unresponsive for a while.
  */
+/**
+ * The library answered 400 or 404 for a page: it is gone or the reference is invalid.
+ * `CXOneFetch` reports the status text ("Not Found", "Bad Request"), not the code.
+ */
+export function isMissingPageError(error: unknown): boolean {
+  return (
+    error instanceof Error && /\b(400|404)\b|not found|bad request/i.test(error.message)
+  );
+}
+
 async function withRetryOnTransient<T>(fn: () => Promise<T>): Promise<T> {
   const DELAYS_MS = [60_000, 120_000];
   const isTransient = (error: unknown) => {
