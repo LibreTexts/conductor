@@ -119,7 +119,7 @@ const CommonsAuthor = () => {
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_3fr] gap-6 p-6">
           <Card padding="sm">
             <Stack direction="vertical" gap="md">
-              {/* The server fills in the default picture for an individual without one. */}
+              {/* New individual authors are saved with the default picture; older records may have none. */}
               {author?.pictureURL && (
                 <img
                   src={author.pictureURL}
