@@ -3,7 +3,14 @@ import { Response } from "express";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { conductor500Err } from "../util/errorutils.js";
-import Project, { ProjectInterface } from "../models/project.js";
+import type { HydratedDocument } from "mongoose";
+import { ProjectInterface } from "../models/project.js";
+import {
+  ProjectContext,
+  ProjectError,
+  returnProjectError,
+} from "./services/project-context.js";
+import { runAsBulk } from "../util/CXOne/gate.js";
 import Author from "../models/author.js";
 import Authorship, {
   AUTHORSHIP_DOC_VERSION,
@@ -13,7 +20,6 @@ import Authorship, {
 import { ZodReqWithUser } from "../types/index.js";
 import * as AuthorshipValidators from "./validators/Authorship.js";
 import { NAME_KEY_LOOKUP_REGEX } from "./validators/authors.js";
-import projectsAPI from "./projects.js";
 import BookService from "./services/book-service.js";
 import AuthorshipService from "../util/Authorshiputil.js";
 import RestackerService from "../util/Restackerutil.js";
@@ -56,18 +62,21 @@ type BookProject = ProjectInterface & { libreLibrary: string; libreCoverID: stri
  * the error response and returns null when any of that fails.
  */
 async function loadProject(req: ProjectReq, res: Response): Promise<BookProject | null> {
-  const project = await Project.findOne({ projectID: { $eq: req.params.projectID } });
-  if (!project) {
-    res.status(404).send({ err: true, errMsg: "Project not found" });
+  let ctx: ProjectContext<HydratedDocument<ProjectInterface>>;
+  try {
+    ctx = await ProjectContext.load(req.params.projectID, { hydrate: true });
+  } catch (err) {
+    if (err instanceof ProjectError) {
+      returnProjectError(res, err);
+      return null;
+    }
+    throw err;
+  }
+  if (!ctx.canMember(req.user)) {
+    returnProjectError(res, new ProjectError("unauthorized"));
     return null;
   }
-  if (!projectsAPI.checkProjectMemberPermission(project, req.user)) {
-    res.status(403).send({
-      err: true,
-      errMsg: "You do not have permission to access this project",
-    });
-    return null;
-  }
+  const project = ctx.doc;
   if (!project.libreLibrary || !project.libreCoverID) {
     res.status(400).send({
       err: true,
@@ -132,9 +141,9 @@ const getAuthorshipToc = async (
     // book scan fills the Attribution Manager and the License Restacker together, and takes both
     // locks atomically, so concurrent requests can't start two.
     if (status.statusCode === "pending" && !status.processing) {
-      ensureScanDocs(project, req.user.decoded.uuid)
-        .then(() => runBookScan(project, "content"))
-        .catch((err) => logger.error({ err, projectID }, "Book scan failed"));
+      runAsBulk(() =>
+        ensureScanDocs(project, req.user.decoded.uuid).then(() => runBookScan(project, "content")),
+      ).catch((err) => logger.error({ err, projectID }, "Book scan failed"));
     }
 
     return res.send({ err: false, toc, status: status.statusCode });
@@ -174,7 +183,7 @@ const reloadAuthorship = async (
       throw err;
     }
 
-    runBookScan(project, mode, locks).catch((err) =>
+    runAsBulk(() => runBookScan(project, mode, locks)).catch((err) =>
       logger.error({ err, projectID, mode }, "Attribution rescan failed"),
     );
 
@@ -542,8 +551,10 @@ async function queueBulkJob(
     throw err;
   }
 
-  withScanLocks(projectID, locks, () =>
-    runBulkJob({ projectID, jobID, bookService, updates }),
+  runAsBulk(() =>
+    withScanLocks(projectID, locks, () =>
+      runBulkJob({ projectID, jobID, bookService, updates }),
+    ),
   ).catch(async (err) => {
     logger.error({ err, projectID, jobID }, "Bulk authorship update job failed");
     await Authorship.updateOne(
