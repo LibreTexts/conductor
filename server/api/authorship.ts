@@ -304,8 +304,8 @@ const getAuthorshipStatus = async (
 
 /** Checks the author exists and has a key. Returns an error message, or null when it is fine. */
 async function checkAuthorKey(authorKey: string | null): Promise<string | null> {
-  if (authorKey === null) return null;
-  const exists = await Author.exists({ orgID: process.env.ORG_ID, nameKey: authorKey });
+  if (typeof authorKey !== "string") return null;
+  const exists = await Author.exists({ orgID: process.env.ORG_ID, nameKey: { $eq: authorKey } });
   return exists ? null : `No author has the key "${authorKey}".`;
 }
 
