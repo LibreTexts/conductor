@@ -12,6 +12,7 @@ import {
   IconButton,
   Link,
   Modal,
+  Progress,
   RadioGroup,
   Spinner,
   Stack,
@@ -35,6 +36,7 @@ import api from "../../../api";
 import type {
   AuthorSearchResult,
   AuthorshipAuthorRef,
+  AuthorshipBulkJob,
   AuthorshipEntry,
   BookCreditAddition,
   CreditRole,
@@ -129,6 +131,35 @@ const toChange = (role: CreditRole, pending: PendingChoice, mode: PersonMode): R
   if (pending.kind === "clear") return { role, action: "set", authorKey: null };
   if (pending.kind === "remove") return { role, action: "remove", authorKey: pending.value };
   return { role, action: mode, authorKey: pending.author.nameKey };
+};
+
+/**
+ * Progress of the running bulk update (Set Attributions, a page with its subpages, Quick Fix).
+ * `job` is null until the first status poll returns it, which shows as an indeterminate bar.
+ * Only the opening sentence is a live region: the counter changes every poll, and announcing
+ * each change would flood a screen reader. The bar carries the current value.
+ */
+const BulkJobProgress = ({ job }: { job: AuthorshipBulkJob | null }) => {
+  const heading = job
+    ? `Updating attributions on ${job.total} page${job.total !== 1 ? "s" : ""}…`
+    : "Starting the attribution update…";
+  const percent = job && job.total > 0 ? Math.round((job.processed / job.total) * 100) : undefined;
+  return (
+    <Stack direction="vertical" gap="xs" className="w-full">
+      {/* `label` is shown above the bar and names it for assistive technology. */}
+      <Progress value={percent} size="sm" label={heading} />
+      <span className="sr-only" role="status">
+        {heading}
+      </span>
+      {job && (
+        <Text size="sm" color="muted">
+          {`${job.processed} of ${job.total} processed`}
+          {job.failed > 0 ? `, ${job.failed} failed` : ""}
+          {job.skipped > 0 ? ` (${job.skipped} already matched and skipped)` : ""}
+        </Text>
+      )}
+    </Stack>
+  );
 };
 
 /** Shows what Apply/OK will do with the picked choice. */
@@ -293,6 +324,14 @@ const Authorship = () => {
     queryFn: () => api.getAuthorship(projectID),
     enabled: !!projectID && isCompleted,
   });
+
+  // The tracked bulk job while it runs, for the progress display. Null until a poll returns it.
+  const runningJob =
+    bulkJobID !== null &&
+    progress?.bulkJob?.jobID === bulkJobID &&
+    progress.bulkJob.status === "running"
+      ? progress.bulkJob
+      : null;
 
   // Report the outcome of a bulk job once its status poll says it has finished.
   const finishedJob =
@@ -945,6 +984,8 @@ const Authorship = () => {
                   </Text>
                 </Stack>
               )}
+              {/* Shown after OK or Quick Fix closes its dialog, and kept while the job runs. */}
+              {bulkRunning && <BulkJobProgress job={runningJob} />}
             </Stack>
 
             <Stack direction="vertical" gap="sm">
@@ -1167,10 +1208,12 @@ const Authorship = () => {
                     </Text>
                   )}
                   {includeSubpages && bulkRunning && (
-                    <Text size="sm" color="muted" role="status">
-                      An update to subpages is running. Apply and OK are available again when it
-                      finishes.
-                    </Text>
+                    <>
+                      <BulkJobProgress job={runningJob} />
+                      <Text size="sm" color="muted">
+                        Apply and OK are available again when this update finishes.
+                      </Text>
+                    </>
                   )}
                 </Stack>
               )}
@@ -1247,9 +1290,12 @@ const Authorship = () => {
               pageCount={selectedIds.size}
             />
             {bulkRunning && (
-              <Text size="sm" color="muted" role="status">
-                An update is running. Apply and OK are available again when it finishes.
-              </Text>
+              <>
+                <BulkJobProgress job={runningJob} />
+                <Text size="sm" color="muted">
+                  Apply and OK are available again when this update finishes.
+                </Text>
+              </>
             )}
           </Stack>
         </Modal.Body>
@@ -1381,9 +1427,12 @@ const Authorship = () => {
               </div>
             )}
             {bulkRunning && (
-              <Text size="sm" color="muted" role="status">
-                An update is running. The Quick Fix is available again when it finishes.
-              </Text>
+              <>
+                <BulkJobProgress job={runningJob} />
+                <Text size="sm" color="muted">
+                  The Quick Fix is available again when this update finishes.
+                </Text>
+              </>
             )}
           </Stack>
         </Modal.Body>
