@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   authorshipFieldsFromScan,
+  isMissingPageError,
   licenseFromTags,
   restackerFieldsFromScan,
   type PageScan,
@@ -42,6 +43,23 @@ const bare: PageScan = {
   tags: ["article:topic"],
   content: { transcluded: false, reusesContent: false, refs: [], quotationRate: -1 },
 };
+
+describe("isMissingPageError", () => {
+  it("matches a missing or invalid page as CXOneFetch reports it", () => {
+    assert.equal(
+      isMissingPageError(new Error("Request failed: Error fetching page from chem. Not Found")),
+      true,
+    );
+    assert.equal(isMissingPageError(new Error("Error fetching page tags: Bad Request")), true);
+    assert.equal(isMissingPageError(new Error("status 404")), true);
+  });
+
+  it("does not match failures worth retrying", () => {
+    assert.equal(isMissingPageError(new Error("Request failed: socket hang up")), false);
+    assert.equal(isMissingPageError(new Error("ETIMEDOUT")), false);
+    assert.equal(isMissingPageError("Not Found"), false);
+  });
+});
 
 describe("licenseFromTags", () => {
   it("keeps the Restacker's stored shape (full tag values)", () => {
