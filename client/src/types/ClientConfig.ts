@@ -6,4 +6,5 @@ export type ClientConfig = {
     h5p_embed_origin: string;
     h5p_authoring_enabled?: boolean;
     reference_manager_enabled?: boolean;
+    donate_url?: string;
 };

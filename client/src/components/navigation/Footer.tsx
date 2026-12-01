@@ -3,6 +3,7 @@ import { VisuallyHidden } from "@libretexts/davis-react";
 import { IconBrandFacebook, IconBrandX, type IconProps } from "@tabler/icons-react";
 import classNames from "classnames";
 import { useTypedSelector } from "../../state/hooks";
+import useClientConfig from "../../hooks/useClientConfig";
 import { readableTextColor, sanitizeCustomColor } from "../../utils/campusSettingsHelpers";
 
 interface ContactLink {
@@ -20,6 +21,7 @@ interface ContactLink {
  */
 const Footer = () => {
   const org = useTypedSelector((state) => state.org);
+  const { clientConfig } = useClientConfig();
   const [tooltipsDismissed, setTooltipsDismissed] = useState(false);
 
   useEffect(() => {
@@ -104,7 +106,7 @@ const Footer = () => {
     },
     {
       key: "donate",
-      href: "https://donate.libretexts.org",
+      href: clientConfig?.donate_url || "https://donate.libretexts.org",
       text: "Donate",
       tooltip: "Donate (opens in new tab)",
       external: true,
