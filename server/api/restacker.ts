@@ -402,9 +402,9 @@ const getRestackerToc = async (
     // The shared book scan fills the Restacker and the Attribution Manager together, and takes
     // both locks atomically, so concurrent calls can't double-run.
     if (restackerStatus.statusCode === "pending" && !restackerStatus.processing) {
-      ensureScanDocs(project, req.user.decoded.uuid)
-        .then(() => runBookScan(project, "content"))
-        .catch((err) => {
+      runAsBulk(() =>
+        ensureScanDocs(project, req.user.decoded.uuid).then(() => runBookScan(project, "content")),
+      ).catch((err) => {
           logger.error({ err, projectID }, "Book scan failed");
         });
     }
