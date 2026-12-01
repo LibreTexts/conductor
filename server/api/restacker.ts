@@ -402,9 +402,9 @@ const getRestackerToc = async (
     // The shared book scan fills the Restacker and the Attribution Manager together, and takes
     // both locks atomically, so concurrent calls can't double-run.
     if (restackerStatus.statusCode === "pending" && !restackerStatus.processing) {
-      ensureScanDocs(project, req.user.decoded.uuid)
-        .then(() => runBookScan(project, "content"))
-        .catch((err) => {
+      runAsBulk(() =>
+        ensureScanDocs(project, req.user.decoded.uuid).then(() => runBookScan(project, "content")),
+      ).catch((err) => {
           logger.error({ err, projectID }, "Book scan failed");
         });
     }
@@ -923,17 +923,19 @@ const bulkUpdateRestackerLicense = async (
     // Updating hundreds of pages takes minutes (two library calls per page), well past
     // proxy timeouts, so the work runs in the background and the client polls
     // /restacker/status for `bulkJob`.
-    withScanLocks(projectID, locks, () =>
-      runBulkLicenseJob({
-        projectID,
-        jobID,
-        bookService,
-        pageIDs: toUpdate,
-        licenseTags: buildLicenseTags(license, version),
-        storedLicense: toRestackerLicense(license, version),
-        requested: pageIDs.length,
-        skipped: skipped.length,
-      }),
+    runAsBulk(() =>
+      withScanLocks(projectID, locks, () =>
+        runBulkLicenseJob({
+          projectID,
+          jobID,
+          bookService,
+          pageIDs: toUpdate,
+          licenseTags: buildLicenseTags(license, version),
+          storedLicense: toRestackerLicense(license, version),
+          requested: pageIDs.length,
+          skipped: skipped.length,
+        }),
+      ),
     ).catch(async (err) => {
       logger.error({ err, projectID, jobID }, "Bulk license update job failed");
       await Restacker.updateOne(
