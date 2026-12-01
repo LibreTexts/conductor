@@ -11,7 +11,6 @@ import { BaseConductorInfiniteScrollResponse } from "../../types";
 import Author, {
     AuthorInterface,
     DEFAULT_AUTHOR_PICTURE_URL,
-    withDefaultPicture,
 } from "../../models/author.js";
 import { escapeRegEx, getPaginationOffset } from "../../util/helpers.js";
 import { Types } from "mongoose";
@@ -74,11 +73,11 @@ export default class AuthorService {
 
         const offset = getPaginationOffset(params.page, params.limit);
 
-        // The admin table shows the default picture too; it only displays these rows (the
-        // editor loads the record itself by id, so the stored value stays empty).
-        const authors = (
-            await Author.find(filter).sort({ [params.sort]: 1 }).skip(offset).limit(params.limit).lean()
-        ).map(withDefaultPicture);
+        const authors = await Author.find(filter)
+            .sort({ [params.sort]: 1 })
+            .skip(offset)
+            .limit(params.limit)
+            .lean();
         const total = await Author.countDocuments(filter);
 
         const has_more = offset + params.limit < total;
@@ -138,11 +137,6 @@ export default class AuthorService {
             ...author,
             ...(groups?.length && { memberOfKeys: groups }),
             ...(members && { members }),
-            // What readers show while the record has no picture. Not part of the record, so the
-            // editor can preview it without saving it.
-            ...(!author.pictureURL && !isAuthorGroup(author) && {
-                defaultPictureURL: DEFAULT_AUTHOR_PICTURE_URL,
-            }),
         };
     }
 
@@ -206,7 +200,7 @@ export default class AuthorService {
 
             const author = aggRes.length > 0 ? aggRes[0] : null;
             if (!author) return null;
-            if (!isAuthorGroup(author)) return withDefaultPicture(author);
+            if (!isAuthorGroup(author)) return author;
 
             // A group is presented as a single author (derived name and campus) so readers
             // that only understand single authors render it sensibly; `members` is the extra
@@ -332,11 +326,7 @@ export default class AuthorService {
             { orgID: process.env.ORG_ID, nameKey: { $in: nameKeys } },
             PUBLIC_AUTHOR_PROJECTION
         ).lean();
-        // Public readers (Commons, LibreLens, reuse.js) get the default picture for an
-        // individual with none; the stored record is left as it is.
-        return new Map(
-            (docs as unknown as AuthorInterface[]).map((a) => [a.nameKey, withDefaultPicture(a)])
-        );
+        return new Map((docs as unknown as AuthorInterface[]).map((a) => [a.nameKey, a]));
     }
 
     /** Drops blank overrides so a membership only stores what it actually changes. */
@@ -424,6 +414,11 @@ export default class AuthorService {
             try {
                 return await Author.create({
                     ...this.sanitizeAuthorData(data),
+                    // A new individual with no picture is saved with the default one. Groups get
+                    // none: one person's silhouette would misrepresent several people.
+                    ...(!groupMembers?.length && !data.pictureURL && {
+                        pictureURL: DEFAULT_AUTHOR_PICTURE_URL,
+                    }),
                     ...(groupMembers?.length && { groupMembers, autoName: data.autoName ?? true }),
                     // A group's name is several people's names joined, far too long for a tag,
                     // so it gets a short random key instead.
