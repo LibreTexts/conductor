@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mapWithConcurrency } from "./concurrency.js";
+import { createLimiter, mapWithConcurrency } from "./concurrency.js";
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -27,5 +27,27 @@ describe("mapWithConcurrency", () => {
     );
     assert.equal(slowDone, true);
     assert.deepEqual(started, [0, 1]);
+  });
+});
+
+describe("createLimiter", () => {
+  it("never runs more than the limit at once across callers", async () => {
+    const limit = createLimiter(2);
+    let running = 0;
+    let peak = 0;
+    const task = () =>
+      limit(async () => {
+        peak = Math.max(peak, ++running);
+        await sleep(10);
+        running--;
+      });
+    await Promise.all([task(), task(), task(), task(), task()]);
+    assert.equal(peak, 2);
+  });
+
+  it("frees the slot when a call fails", async () => {
+    const limit = createLimiter(1);
+    await assert.rejects(limit(async () => { throw new Error("boom"); }), /boom/);
+    assert.equal(await limit(async () => "ok"), "ok");
   });
 });

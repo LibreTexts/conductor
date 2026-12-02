@@ -14,6 +14,18 @@ describe("drainJobs", () => {
     assert.equal(shutdownSignal.aborted, false);
   });
 
+  it("waits for a job registered while draining", async () => {
+    let lateDone = false;
+    trackJob(
+      sleep(10).then(() => {
+        trackJob(sleep(20).then(() => (lateDone = true)));
+      }),
+    );
+    await drainJobs(1_000, 1_000);
+    assert.equal(lateDone, true);
+    assert.equal(shutdownSignal.aborted, false);
+  });
+
   it("aborts after the grace period and waits for jobs to stop", async () => {
     let stopped = false;
     trackJob(

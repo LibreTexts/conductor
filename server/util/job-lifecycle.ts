@@ -16,13 +16,19 @@ export function trackJob<T>(p: Promise<T>): Promise<T> {
   return p;
 }
 
+/** Re-checks after each settle, so jobs registered mid-drain (by a request still finishing) are waited on too. */
 const settledWithin = (ms: number): Promise<boolean> =>
   new Promise((resolve) => {
     const timer = setTimeout(() => resolve(false), ms);
-    Promise.allSettled([...active]).then(() => {
-      clearTimeout(timer);
-      resolve(true);
-    });
+    const check = (): void => {
+      if (active.size === 0) {
+        clearTimeout(timer);
+        resolve(true);
+        return;
+      }
+      Promise.allSettled([...active]).then(check);
+    };
+    check();
   });
 
 /**

@@ -441,6 +441,9 @@ const getRemixerJobStatus = async (
       job: job ? { status, messages, errorMessage, createdPages, skippedPages } : null,
     });
   } catch (err) {
+    if (err instanceof ProjectError) {
+      return returnProjectError(res, err);
+    }
     remixerLog.error({ err }, "getRemixerJobStatus unexpected error");
     return conductor500Err(res);
   }

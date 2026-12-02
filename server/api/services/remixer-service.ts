@@ -36,7 +36,7 @@ import GlossaryService from "./glossary-service";
 import { importPageReferences } from "./references-service.js";
 import { rewriteCitationKeys } from "../../util/referenceCitations.js";
 import ExpertWithSSM from "../../util/ExpertWithSSM.js";
-import { mapWithConcurrency } from "../../util/concurrency.js";
+import { createLimiter, mapWithConcurrency } from "../../util/concurrency.js";
 import { shutdownSignal } from "../../util/job-lifecycle.js";
 import {
   ExpertError,
@@ -276,6 +276,8 @@ const PAGE_CREATE_CONCURRENCY = 4;
 
 /** Attachments copied at once per imported page. Each holds up to MAX_COPYABLE_FILE_BYTES in memory. */
 const FILE_COPY_CONCURRENCY = 3;
+/** Attachment copies in flight across every page and job in this process: the memory budget in BookService.MAX_COPYABLE_FILE_BYTES assumes 4. */
+const limitFileTransfer = createLimiter(4);
 
 // importPageReferences checks a book's citation keys before claiming them, so two concurrent imports could claim one key.
 let referenceImportChain: Promise<unknown> = Promise.resolve();
@@ -1439,7 +1441,7 @@ const copySourcePageFiles = async ({
       : [];
 
   // Each file's migrations stay together and in listing order; only the transfers overlap.
-  const perFile = await mapWithConcurrency(sourceFiles, FILE_COPY_CONCURRENCY, async (file): Promise<RemixerFileMigration[]> => {
+  const perFile = await mapWithConcurrency(sourceFiles, FILE_COPY_CONCURRENCY, (file) => limitFileTransfer(async (): Promise<RemixerFileMigration[]> => {
     const filename = file.filename;
     const oldID = file["@id"];
     if (!filename || !oldID) return [];
@@ -1514,7 +1516,7 @@ const copySourcePageFiles = async ({
       newID,
     });
     return migrations;
-  });
+  }));
 
   return perFile.flat();
 };

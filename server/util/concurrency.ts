@@ -10,6 +10,27 @@
  * After a failure no new items start, and the call rejects only once the
  * running ones settle, so no work outlives it.
  */
+/**
+ * Returns a wrapper that runs at most `limit` calls at once, across every
+ * caller that shares it. Later calls wait their turn in order.
+ */
+export function createLimiter(limit: number) {
+  let active = 0;
+  const waiting: Array<() => void> = [];
+  return async <T>(fn: () => Promise<T>): Promise<T> => {
+    if (active < limit) active++;
+    else await new Promise<void>((resolve) => waiting.push(resolve));
+    try {
+      return await fn();
+    } finally {
+      // Hand the slot straight to the next caller, so `active` never overshoots.
+      const next = waiting.shift();
+      if (next) next();
+      else active--;
+    }
+  };
+}
+
 export async function mapWithConcurrency<T, R>(
   items: T[],
   limit: number,
