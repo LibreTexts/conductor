@@ -26,6 +26,7 @@ import { httpLogger } from "./http-logger.js";
 import { floodShield } from "./util/rateLimitHelpers.js";
 import { sitemapRouter } from "./static-endpoints/sitemap.js";
 import { startAutoHealReconciler } from "./api/services/store-auto-heal-service.js";
+import { drainJobs, trackJob } from "./util/job-lifecycle.js";
 const dbLog = childLogger("db");
 
 // Prevent startup without ORG_ID env variable
@@ -436,19 +437,30 @@ mongoose.connection.on("disconnected", () => {
   dbLog.warn("MongoDB connection lost. Attempting to reconnect...");
 });
 
+/** How long in-flight requests and background jobs get to finish, then jobs get to record that they stopped. */
+// Both together must fit under the ECS task's stopTimeout (120s), or SIGKILL cuts the drain short.
+const JOB_DRAIN_MS = 90_000;
+const JOB_ABORT_GRACE_MS = 20_000;
+
+let shuttingDown = false;
+
 /**
- * Performs a graceful shutdown by closing the server and database connections.
+ * Stops taking requests, lets background jobs finish or stop cleanly, then
+ * closes MongoDB. Jobs need the database to record their outcome, so it closes last.
  */
-function shutdown() {
-  if (server.listening) {
-    logger.info("Conductor is shutting down...");
-    server.close(async () => {
-      await mongoose.disconnect().catch((err) => {
-        logger.error({ err }, "Error gracefully closing MongoDB connection");
-      });
-      logger.info("Conductor shutdown successfully.");
-    });
-  }
+async function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  logger.info("Conductor is shutting down...");
+  // In-flight requests count as jobs: one (a publish) can still be registering the job the drain must wait for.
+  trackJob(new Promise<void>((resolve) => server.close(() => resolve())));
+  await drainJobs(JOB_DRAIN_MS, JOB_ABORT_GRACE_MS);
+  await mongoose.disconnect().catch((err) => {
+    logger.error({ err }, "Error gracefully closing MongoDB connection");
+  });
+  logger.info("Conductor shutdown successfully.");
+  logger.flush();
+  exit(0);
 }
 
 // Register shutdown signal listeners

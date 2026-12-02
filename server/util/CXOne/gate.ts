@@ -1,6 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { setTimeout as sleep } from "node:timers/promises";
 import { ExpertError } from "@libretexts/cxone-expert-node";
 import { childLogger } from "../../logger.js";
+import { trackJob } from "../job-lifecycle.js";
 
 const log = childLogger("cxone-gate");
 
@@ -17,7 +19,8 @@ const bulkContext = new AsyncLocalStorage<{ maxWaitMs: number }>();
 export function runAsBulk<T>(fn: () => Promise<T>, maxWaitMs = Infinity): Promise<T> {
   // A nested limit never shortens an outer job's wait.
   const outer = bulkContext.getStore()?.maxWaitMs ?? 0;
-  return bulkContext.run({ maxWaitMs: Math.max(maxWaitMs, outer) }, fn);
+  // Every background job starts here, so this is where shutdown learns what to wait for.
+  return trackJob(bulkContext.run({ maxWaitMs: Math.max(maxWaitMs, outer) }, fn));
 }
 
 /**
@@ -57,8 +60,10 @@ export type CXOneGateOptions = {
 // shortcut: limits are per container, so N tasks send N× the rate. Move to a
 // shared limiter (Redis) if task count grows or blocks recur.
 const DEFAULTS: CXOneGateOptions = {
-  maxInFlight: 6,
-  minIntervalMs: 100,
+  // Env overrides let ops turn the rate down with a task restart instead of a redeploy.
+  maxInFlight: Number(process.env.CXONE_GATE_MAX_IN_FLIGHT) || 12,
+  // 20 req/s. A breaker trip logs sent1m/5m/10m, which bounds the WAF's real limit if this is too high.
+  minIntervalMs: Number(process.env.CXONE_GATE_MIN_INTERVAL_MS) || 50,
   baseCooldownMs: 60_000,
   maxCooldownMs: 15 * 60_000,
   // Well under the load balancer timeout, so callers get a 503 instead of an abort.
@@ -155,10 +160,10 @@ export class CXOneGate {
    * Resolves once the breaker would admit a request. Throws
    * {@link CXOneUnavailableError} instead if that is later than `deadline`.
    */
-  async waitUntilClosed(deadline: number): Promise<void> {
+  async waitUntilClosed(deadline: number, signal?: AbortSignal): Promise<void> {
     for (let wait = this.retryAfterMs; wait > 0; wait = this.retryAfterMs) {
       if (Date.now() + wait > deadline) throw new CXOneUnavailableError(wait);
-      await new Promise((resolve) => setTimeout(resolve, wait));
+      await sleep(wait, undefined, { signal });
     }
   }
 

@@ -804,6 +804,30 @@ describe("applyCreatedPageIds", () => {
     expect(book.some((n) => n["@id"].includes("new-") || n["@id"].includes("-17"))).toBe(false);
   });
 
+  it("keeps the draft's order for created pages the run left out of order", () => {
+    const draft = [
+      ...draftOf(liveBook()),
+      page("new-a", "Alpha New", "30", { addedItem: true, "uri.ui": "#" }),
+      page("new-b", "Beta New", "30", { addedItem: true, "uri.ui": "#" }),
+    ];
+    // The run created both, then stopped before ordering them.
+    const toc = [
+      ...liveBook().map((n) => (n["@id"] === "30" ? { ...n, "@subpages": true } : n)),
+      page("51", "3.1: Beta New", "30"),
+      page("50", "3.2: Alpha New", "30"),
+    ];
+    const { book: mapped } = applyCreatedPageIds(draft, [
+      { draftID: "new-a", pageID: "50" },
+      { draftID: "new-b", pageID: "51" },
+    ]);
+    const { book } = reconcileDraftWithToc(mapped, toc);
+
+    expect(childIds(book, "30")).toEqual(["50", "51"]);
+    const pages = finalize(book);
+    expect(pages.get("50")!.isPlacementChanged).toBe(true);
+    expect(pages.get("51")!.isPlacementChanged).toBe(true);
+  });
+
   it("leaves pages the run didn't reach as new", () => {
     const { book, mapped } = applyCreatedPageIds(draftWithNewPages(), [
       { draftID: "new-ch", pageID: "40" },

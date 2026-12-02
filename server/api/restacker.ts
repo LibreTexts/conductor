@@ -957,7 +957,8 @@ const bulkUpdateRestackerLicense = async (
     // Updating hundreds of pages takes minutes (two library calls per page), well past
     // proxy timeouts, so the work runs in the background and the client polls
     // /restacker/status for `bulkJob`.
-    RestackerService.withLock(projectID, lockID, () =>
+    // runAsBulk: the bulk queue, and shutdown waits for the job and its failure write.
+    runAsBulk(() => RestackerService.withLock(projectID, lockID, () =>
       runBulkLicenseJob({
         projectID,
         jobID,
@@ -976,7 +977,7 @@ const bulkUpdateRestackerLicense = async (
       ).catch((updateErr) => {
         logger.error({ err: updateErr, projectID, jobID }, "Failed to mark bulk license job failed");
       });
-    });
+    }));
 
     return res.send({
       err: false,
