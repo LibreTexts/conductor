@@ -2984,16 +2984,6 @@ const runRemixerJob = async ({
       await flushJob({ force: true });
     }
 
-    // ── Trigger Mindtouch TOC update ─────────────────────────────────────────
-    logger.info("[*] Triggering MindMap TOC update...");
-    await fetch(`https://batch.libretexts.org/print/Libretext=${bookURL}`, {
-      headers: { origin: "commons.libretexts.org" },
-    })
-      .then(() => logger.info("MindMap TOC update done"))
-      .catch((e) => {
-        remixerLog.warn({ err: e }, "MindMap trigger failed (non-fatal)");
-      });
-
     // Archive the remixer state that was just published and persist a fresh
     // snapshot as the new active record. The snapshot captures the fully
     // processed currentbook (with updated page IDs / URIs and reset change
