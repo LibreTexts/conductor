@@ -430,6 +430,10 @@ const getRemixerJobStatus = async (
         _id: 0,
       },
     ).sort({ _id: -1 }).lean();
+    const ctx = await ProjectContext.load(id);
+    if (!ctx.canMember(req.user)) {
+      return returnProjectError(res, new ProjectError("unauthorized"));
+    }
     if (job) await remixerService.reapStaleRemixerJob(job);
     const { status, messages, errorMessage, createdPages, skippedPages } = job ?? {};
     return res.send({
