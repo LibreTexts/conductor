@@ -6,6 +6,7 @@ import React, {
   useState,
 } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import axios from "axios";
 import { useParams } from "react-router-dom";
 import { useMediaQuery } from "react-responsive";
 
@@ -2778,6 +2779,13 @@ const RemixerDashboard: React.FC = () => {
     enabled: !!id && publishPolling,
     refetchInterval: publishPolling ? 2000 : false,
     refetchIntervalInBackground: true,
+    // A deploy keeps the job running up to ~110s while the old server refuses requests (502/503).
+    // Keep asking through that instead of reporting a publish that never failed.
+    retry: (failureCount, error) =>
+      failureCount < 60 &&
+      axios.isAxiosError(error) &&
+      (!error.response || error.response.status >= 500),
+    retryDelay: 2000,
     queryFn: async () => {
       const statusResponse = await api.getRemixerPublishJobStatus(id);
       return statusResponse.job as {
