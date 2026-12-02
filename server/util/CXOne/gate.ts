@@ -60,9 +60,10 @@ export type CXOneGateOptions = {
 // shortcut: limits are per container, so N tasks send N× the rate. Move to a
 // shared limiter (Redis) if task count grows or blocks recur.
 const DEFAULTS: CXOneGateOptions = {
-  maxInFlight: 12,
+  // Env overrides let ops turn the rate down with a task restart instead of a redeploy.
+  maxInFlight: Number(process.env.CXONE_GATE_MAX_IN_FLIGHT) || 12,
   // 20 req/s. A breaker trip logs sent1m/5m/10m, which bounds the WAF's real limit if this is too high.
-  minIntervalMs: 50,
+  minIntervalMs: Number(process.env.CXONE_GATE_MIN_INTERVAL_MS) || 50,
   baseCooldownMs: 60_000,
   maxCooldownMs: 15 * 60_000,
   // Well under the load balancer timeout, so callers get a 503 instead of an abort.

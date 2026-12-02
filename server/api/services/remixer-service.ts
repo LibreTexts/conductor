@@ -318,7 +318,10 @@ const withRetryOnTransient = async <T>(
         if (onRetry) {
           await onRetry(attempt, error);
         }
-        await cxoneGate.waitUntilClosed(breakerDeadline);
+        // Stopping here leaves this page half made, but a SIGKILL would too, without recording the stop.
+        await cxoneGate.waitUntilClosed(breakerDeadline, shutdownSignal).catch((err) => {
+          throw shutdownSignal.aborted ? new Error(INTERRUPTED_MESSAGE) : err;
+        });
         continue;
       }
       if (attempt >= attempts || !isTransientError(error)) {
@@ -3083,7 +3086,8 @@ const saveFailedRunDraft = async (
   const book = (remixerState.remixerCurrentBook ?? []).map((page) => {
     const plain = remixerSubPageToResponse(page);
     return created.has(String(plain["@id"]))
-      ? { ...plain, addedItem: false, isImported: false }
+      // Placement flag: the run may have stopped before ordering them, and the client then keeps the draft's order instead of adopting the live one.
+      ? { ...plain, addedItem: false, isImported: false, isPlacementChanged: true }
       : plain;
   });
 

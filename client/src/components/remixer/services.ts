@@ -1128,6 +1128,8 @@ export const applyCreatedPageIds = (
       parentID,
       addedItem: false,
       isImported: false,
+      // The run may have stopped before ordering it: keep the draft's order, and the retry reorders it if live differs.
+      isPlacementChanged: true,
     };
   });
   return { book: mappedBook, mapped: liveIdByDraftId.size };

@@ -957,7 +957,8 @@ const bulkUpdateRestackerLicense = async (
     // Updating hundreds of pages takes minutes (two library calls per page), well past
     // proxy timeouts, so the work runs in the background and the client polls
     // /restacker/status for `bulkJob`.
-    RestackerService.withLock(projectID, lockID, () =>
+    // runAsBulk: the bulk queue, and shutdown waits for it.
+    runAsBulk(() => RestackerService.withLock(projectID, lockID, () =>
       runBulkLicenseJob({
         projectID,
         jobID,
@@ -968,7 +969,7 @@ const bulkUpdateRestackerLicense = async (
         requested: pageIDs.length,
         skipped: skipped.length,
       }),
-    ).catch(async (err) => {
+    )).catch(async (err) => {
       logger.error({ err, projectID, jobID }, "Bulk license update job failed");
       await Restacker.updateOne(
         { projectID: { $eq: projectID }, "bulkLicenseJob.jobID": { $eq: jobID } },
