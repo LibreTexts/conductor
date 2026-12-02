@@ -1,7 +1,7 @@
 import logger, { childLogger } from "../../logger.js";
 import cxoneGate, { CXOneUnavailableError } from "../../util/CXOne/gate.js";
 import base62 from "base62-random";
-import ProjectRemixerJob from "../../models/projectremixerjob";
+import ProjectRemixerJob, { type ProjectRemixerJobInterface } from "../../models/projectremixerjob";
 import ProjectRemixer, {
   RemixerSubPageState,
 } from "../../models/projectremixer";
@@ -36,6 +36,8 @@ import GlossaryService from "./glossary-service";
 import { importPageReferences } from "./references-service.js";
 import { rewriteCitationKeys } from "../../util/referenceCitations.js";
 import ExpertWithSSM from "../../util/ExpertWithSSM.js";
+import { mapWithConcurrency } from "../../util/concurrency.js";
+import { shutdownSignal } from "../../util/job-lifecycle.js";
 import {
   ExpertError,
   type DeletePageParams,
@@ -264,6 +266,27 @@ const sleep = (ms: number) =>
 
 /** Longest a publish waits on the CXOne breaker, before starting or mid-run. Fits one max gate cool-down. */
 const MAX_BREAKER_WAIT_MS = 15 * 60_000;
+
+/** A pending/running job silent this long died with its server. Live jobs heartbeat every REMIXER_JOB_HEARTBEAT_MS. */
+const REMIXER_JOB_STALE_MS = 20 * 60_000;
+const REMIXER_JOB_HEARTBEAT_MS = 60_000;
+
+/** Pages created or imported at once within one tree level. */
+const PAGE_CREATE_CONCURRENCY = 4;
+
+/** Attachments copied at once per imported page. Each holds up to MAX_COPYABLE_FILE_BYTES in memory. */
+const FILE_COPY_CONCURRENCY = 3;
+
+// importPageReferences checks a book's citation keys before claiming them, so two concurrent imports could claim one key.
+let referenceImportChain: Promise<unknown> = Promise.resolve();
+const serializeReferenceImport = <T>(fn: () => Promise<T>): Promise<T> => {
+  const run = referenceImportChain.then(fn);
+  referenceImportChain = run.catch(() => {});
+  return run;
+};
+
+const INTERRUPTED_MESSAGE =
+  "Publishing was interrupted by a server restart. Pages finished so far are saved. Publish again to finish.";
 
 /**
  * Runs `fn` and retries on transient MindTouch failures using exponential
@@ -1396,29 +1419,29 @@ const copySourcePageFiles = async ({
   warnings: string[];
 }): Promise<RemixerFileMigration[]> => {
   const sourceFiles = await sourceService.getPageFiles(sourceId);
-  const migrations: RemixerFileMigration[] = [];
   const maxBytes = BookService.MAX_COPYABLE_FILE_BYTES;
   const crossLibrary = sourceSubdomain !== targetSubdomain;
 
   // Point one uncopied file back at the library that actually holds it. Only
   // needed across libraries, and deliberately per-file: a blanket rewrite of
   // every `/@api/deki` path is what produced the doubled `src` bug.
-  const keepPointingAtSource = (oldID: string) => {
-    if (!crossLibrary) return;
-    migrations.push({
-      original: `/@api/deki/files/${oldID}/`,
-      final: `https://${sourceSubdomain}.libretexts.org/@api/deki/files/${oldID}/`,
-      oldID,
-      newID: "",
-    });
-  };
+  const keepPointingAtSource = (oldID: string): RemixerFileMigration[] =>
+    crossLibrary
+      ? [{
+          original: `/@api/deki/files/${oldID}/`,
+          final: `https://${sourceSubdomain}.libretexts.org/@api/deki/files/${oldID}/`,
+          oldID,
+          newID: "",
+        }]
+      : [];
 
-  for (const file of sourceFiles) {
+  // Each file's migrations stay together and in listing order; only the transfers overlap.
+  const perFile = await mapWithConcurrency(sourceFiles, FILE_COPY_CONCURRENCY, async (file): Promise<RemixerFileMigration[]> => {
     const filename = file.filename;
     const oldID = file["@id"];
-    if (!filename || !oldID) continue;
-    if (filename === PAGE_THUMBNAIL_FILENAME) continue;
-    if (file["@res-is-deleted"] === "true") continue;
+    if (!filename || !oldID) return [];
+    if (filename === PAGE_THUMBNAIL_FILENAME) return [];
+    if (file["@res-is-deleted"] === "true") return [];
 
     // Skip on the listing's declared size before opening the download at all;
     // getFileBytes re-checks for responses that arrive without a Content-Length.
@@ -1427,8 +1450,7 @@ const copySourcePageFiles = async ({
       warnings.push(
         `attachment "${filename}" (${formatMiB(declaredSize)}) exceeds the ${formatMiB(maxBytes)} copy limit and was not copied; it may need to be re-attached by hand`,
       );
-      keepPointingAtSource(oldID);
-      continue;
+      return keepPointingAtSource(oldID);
     }
 
     const downloaded = await sourceService.getFileBytes(oldID, { maxBytes });
@@ -1440,11 +1462,10 @@ const copySourcePageFiles = async ({
       warnings.push(
         `attachment "${filename}" ${detail} and was not copied; it may need to be re-attached by hand`,
       );
-      keepPointingAtSource(oldID);
       remixerLog.warn(
         `Skipping file ${oldID} (${filename}) from source page ${sourceId}: ${downloaded.reason}`,
       );
-      continue;
+      return keepPointingAtSource(oldID);
     }
 
     const contentType =
@@ -1462,11 +1483,10 @@ const copySourcePageFiles = async ({
       warnings.push(
         `attachment "${filename}" could not be uploaded and was not copied; it may need to be re-attached by hand`,
       );
-      keepPointingAtSource(oldID);
       remixerLog.warn(
         `Could not upload file ${filename} to target page ${targetId}`,
       );
-      continue;
+      return keepPointingAtSource(oldID);
     }
 
     const oldHref = file.contents?.["@href"] || file["@href"] || "";
@@ -1477,6 +1497,7 @@ const copySourcePageFiles = async ({
     // Every replacement lands on the target library's *relative* path. An
     // absolute `@api/deki/files/...` value is what CXOne mis-resolves into a
     // doubled `src`, so it must never be what we write back.
+    const migrations: RemixerFileMigration[] = [];
     if (oldHref && newPath) {
       migrations.push({ original: oldHref, final: newPath, oldID, newID });
     }
@@ -1489,9 +1510,10 @@ const copySourcePageFiles = async ({
       oldID,
       newID,
     });
-  }
+    return migrations;
+  });
 
-  return migrations;
+  return perFile.flat();
 };
 
 const handleImportedPage = async (
@@ -1522,7 +1544,7 @@ const handleImportedPage = async (
   ): Promise<Record<string, string>> => {
     if (!importReferences || !coverId || !sourceSubdomain) return {};
     try {
-      const result = await importPageReferences({
+      const result = await serializeReferenceImport(() => importPageReferences({
         sourcePageID: sourceId.toString(),
         sourceLibrary: sourceSubdomain,
         sourceContent,
@@ -1530,7 +1552,7 @@ const handleImportedPage = async (
         targetLibrary: subdomain,
         actorUUID: addedBy || "system",
         canRewriteContent,
-      });
+      }));
       if (result.imported > 0) {
         warnings.push(
           `imported ${result.imported} reference(s) cited on the source page`,
@@ -2112,18 +2134,36 @@ const runRemixerJob = async ({
     job.messages.push(message);
     pendingJobMessages++;
   };
-  const flushJob = async ({ force = false }: { force?: boolean } = {}) => {
-    if (
-      !force &&
-      pendingJobMessages < JOB_FLUSH_MAX_PENDING &&
-      Date.now() - lastJobFlushAt < JOB_FLUSH_INTERVAL_MS
-    ) {
-      return;
-    }
-    await job.save();
-    pendingJobMessages = 0;
-    lastJobFlushAt = Date.now();
+  // Pages run concurrently, and Mongoose throws ParallelSaveError on overlapping saves of one doc.
+  let flushChain: Promise<void> = Promise.resolve();
+  const flushJob = ({ force = false }: { force?: boolean } = {}): Promise<void> => {
+    const next = flushChain.then(async () => {
+      if (
+        !force &&
+        pendingJobMessages < JOB_FLUSH_MAX_PENDING &&
+        Date.now() - lastJobFlushAt < JOB_FLUSH_INTERVAL_MS
+      ) {
+        return;
+      }
+      await job.save();
+      pendingJobMessages = 0;
+      lastJobFlushAt = Date.now();
+    });
+    flushChain = next.catch(() => {});
+    return next;
   };
+
+  /** Called only between pages: stopping mid-page would leave a half-made page behind. */
+  const stopIfShuttingDown = () => {
+    if (shutdownSignal.aborted) throw new Error(INTERRUPTED_MESSAGE);
+  };
+
+  // Keeps updatedAt fresh through long silent stretches (breaker waits, whole-book passes) so the reaper only takes dead jobs.
+  const heartbeat = setInterval(() => {
+    ProjectRemixerJob.updateOne({ jobID: { $eq: job.jobID } }, { $set: { updatedAt: new Date() } }).catch((err) => {
+      remixerLog.warn({ err, jobID: job.jobID }, "Remixer job heartbeat failed");
+    });
+  }, REMIXER_JOB_HEARTBEAT_MS);
 
   try {
     if (job.status === "pending") {
@@ -2133,7 +2173,8 @@ const runRemixerJob = async ({
           "Queued: waiting for available capacity. Publishing will start automatically soon.",
         );
         await job.save();
-        await cxoneGate.waitUntilClosed(Date.now() + MAX_BREAKER_WAIT_MS).catch(() => {
+        await cxoneGate.waitUntilClosed(Date.now() + MAX_BREAKER_WAIT_MS, shutdownSignal).catch(() => {
+          stopIfShuttingDown();
           throw new Error("No capacity became available in time. Nothing was published. Try again later.");
         });
       }
@@ -2226,6 +2267,8 @@ const runRemixerJob = async ({
       page: RemixerSubPageState;
       inMatterBranch: boolean;
       inDeletedBranch: boolean;
+      /** BFS level; parents are always on an earlier one. Infinity for nodes not reached from a root. */
+      depth: number;
       /** Why this entry was last deferred; read by the deadlock breaker below. */
       lastConflictReason?: "title" | "parent-not-ready";
     };
@@ -2234,15 +2277,17 @@ const runRemixerJob = async ({
       id: string;
       inMatterBranch: boolean;
       inDeletedBranch: boolean;
+      depth: number;
     }> = roots.map((id) => ({
       id,
       inMatterBranch: false,
       inDeletedBranch: false,
+      depth: 0,
     }));
     const visited = new Set<string>();
 
     while (queue.length > 0) {
-      const { id, inMatterBranch, inDeletedBranch } = queue.shift()!;
+      const { id, inMatterBranch, inDeletedBranch, depth } = queue.shift()!;
       if (visited.has(id)) continue;
       visited.add(id);
       const node = byId.get(id);
@@ -2253,12 +2298,14 @@ const runRemixerJob = async ({
         page: node,
         inMatterBranch: nodeMatter,
         inDeletedBranch: nodeDeleted,
+        depth,
       });
       (childrenOf.get(id) ?? []).forEach((childId) =>
         queue.push({
           id: childId,
           inMatterBranch: nodeMatter,
           inDeletedBranch: nodeDeleted,
+          depth: depth + 1,
         }),
       );
     }
@@ -2269,6 +2316,7 @@ const runRemixerJob = async ({
           page: p,
           inMatterBranch: false,
           inDeletedBranch: false,
+          depth: Infinity,
         });
     });
 
@@ -2291,13 +2339,6 @@ const runRemixerJob = async ({
       );
     const snapshotPage = (page: RemixerSubPageState, displayTitle?: string) =>
       toFinalBookEntry(page, subdomain, hasLiveSubpages(page), displayTitle);
-    const siblingGroupOf = (page: RemixerSubPageState) => {
-      const parentId = page.parentID ?? "-1";
-      return {
-        parent: byId.get(parentId),
-        children: childrenByParent.get(parentId) ?? [],
-      };
-    };
 
     /**
      * Pages this run created, imported or moved. Their sibling groups get
@@ -2355,6 +2396,7 @@ const runRemixerJob = async ({
     const processOrderedEntry = async (
       entry: OrderedEntry,
     ): Promise<"success" | "conflict"> => {
+      stopIfShuttingDown();
       const { page, inMatterBranch, inDeletedBranch } = entry;
       const title = getDisplayTitle(
         page,
@@ -2426,14 +2468,6 @@ const runRemixerJob = async ({
                 pendingFinalRenames.push({ page, intendedTitle: title });
                 message = `${title} - created at a temporary path because "${occupant.title || occupant["@title"]}" still occupies the target`;
               }
-
-              await orderPageAfterPreviousSibling(
-                pageID,
-                page,
-                pages,
-                subdomain,
-                siblingGroupOf(page),
-              );
             }
           }
         } else if (status === "imported") {
@@ -2477,14 +2511,6 @@ const runRemixerJob = async ({
                 pendingFinalRenames.push({ page, intendedTitle: title });
                 message = `${title} - created at a temporary path because "${occupant.title || occupant["@title"]}" still occupies the target`;
               }
-
-              await orderPageAfterPreviousSibling(
-                pageID,
-                page,
-                pages,
-                subdomain,
-                siblingGroupOf(page),
-              );
             }
           }
         } else if (status === "modified") {
@@ -2600,11 +2626,32 @@ const runRemixerJob = async ({
     const deleteOrdered = ordered.filter((entry) => isDeleteEntry(entry));
 
     let deferredStack: OrderedEntry[] = [];
+    // Level by level, so every parent exists before its children. Moves and
+    // renames go one at a time (they swap titles and trade 409s). Creates and
+    // imports in a level only depend on the levels above, so they overlap.
+    // Placement isn't needed here: the final ordering pass orders every group a page was placed in.
+    const isConcurrentEntry = (entry: OrderedEntry): boolean => {
+      const status = getPageStatus(entry.page);
+      return Number.isFinite(entry.depth) && (status === "new" || status === "imported");
+    };
+    const levels = new Map<number, OrderedEntry[]>();
     for (const entry of nonDeleteOrdered) {
-      const outcome = await processOrderedEntry(entry);
-      if (outcome === "conflict") {
-        deferredStack.push(entry);
+      const level = levels.get(entry.depth);
+      if (level) level.push(entry);
+      else levels.set(entry.depth, [entry]);
+    }
+    for (const level of levels.values()) {
+      for (const entry of level.filter((e) => !isConcurrentEntry(e))) {
+        if ((await processOrderedEntry(entry)) === "conflict") {
+          deferredStack.push(entry);
+        }
       }
+      const creates = level.filter(isConcurrentEntry);
+      // Rejects only after running pages settle, so no page is adopted after the failed-run draft is saved.
+      const outcomes = await mapWithConcurrency(creates, PAGE_CREATE_CONCURRENCY, processOrderedEntry);
+      outcomes.forEach((outcome, i) => {
+        if (outcome === "conflict") deferredStack.push(creates[i]);
+      });
     }
 
     // Deletes run before the retry loop, not after it. A deferred page whose
@@ -2705,6 +2752,7 @@ const runRemixerJob = async ({
       // Retry most-recently-deferred first: whatever a page just gave up
       // its slot to is the one most likely to be unblocked now.
       while (deferredStack.length > 0) {
+        stopIfShuttingDown();
         const entry = deferredStack.pop()!;
         const outcome = await processOrderedEntry(entry);
         if (outcome === "conflict") {
@@ -2810,6 +2858,7 @@ const runRemixerJob = async ({
     logger.info("[*] Article kind reconciliation pass...");
     if (coverId) {
       for (const finalPage of finalBook) {
+        stopIfShuttingDown();
         // ── Authorization, not hygiene ──────────────────────────────────────
         // This pass writes tags and, via activateShowOrg, the page BODY. The
         // ownership gate at the top of the job only inspects pages whose status
@@ -2915,6 +2964,7 @@ const runRemixerJob = async ({
         );
 
         for (const child of sortedChildren) {
+          stopIfShuttingDown();
           await orderPageAfterPreviousSibling(
             child["@id"],
             child,
@@ -2944,6 +2994,14 @@ const runRemixerJob = async ({
     // processed currentbook (with updated page IDs / URIs and reset change
     // flags) plus the settings that drove this run (autoNumbering,
     // copyModeState, pathLevelFormats).
+    // Concurrent creates push out of order; save the snapshot in tree order. Ids here are the adopted live ones.
+    const treePosition = new Map(ordered.map((entry, i) => [entry.page["@id"], i]));
+    finalBook.sort(
+      (a, b) =>
+        (treePosition.get(a["@id"]) ?? ordered.length) -
+        (treePosition.get(b["@id"]) ?? ordered.length),
+    );
+
     remixerState.archived = true;
     // await remixerState.save();
 
@@ -2991,6 +3049,7 @@ const runRemixerJob = async ({
     });
     throw error;
   } finally {
+    clearInterval(heartbeat);
     // A failed run can still have changed the book, so refresh either way.
     void BookService.invalidatePublicTOC(`${subdomain}-${coverId}`);
   }
@@ -3039,6 +3098,53 @@ const saveFailedRunDraft = async (
     copyModeState: remixerState.copyModeState,
     pathLevelFormats: remixerState.pathLevelFormats,
   });
+};
+
+/**
+ * Fails a pending/running job that died with its server (SIGKILL, OOM, crash)
+ * and restores its draft. A live job heartbeats, so one silent past
+ * REMIXER_JOB_STALE_MS is gone. The restored draft keeps its draft
+ * ids; the client maps `createdPages` onto it on load. Returns the job,
+ * updated in place when reaped.
+ */
+const reapStaleRemixerJob = async <
+  T extends Pick<ProjectRemixerJobInterface, "jobID" | "projectID" | "remixerID" | "status" | "updatedAt" | "createdPages" | "errorMessage">,
+>(
+  job: T,
+): Promise<T> => {
+  const isActive = job.status === "pending" || job.status === "running";
+  if (!isActive || Date.now() - new Date(job.updatedAt).getTime() <= REMIXER_JOB_STALE_MS) {
+    return job;
+  }
+  const { modifiedCount } = await ProjectRemixerJob.updateOne(
+    { jobID: { $eq: job.jobID }, status: { $in: ["pending", "running"] }, updatedAt: { $eq: job.updatedAt } },
+    {
+      $set: { status: "error", errorMessage: INTERRUPTED_MESSAGE },
+      $push: { messages: `Remixer job failed: ${INTERRUPTED_MESSAGE}` },
+    },
+  );
+  if (modifiedCount === 0) {
+    // The worker's heartbeat or another request's reap got there first, so trust what's stored.
+    const current = await ProjectRemixerJob.findOne({ jobID: { $eq: job.jobID } }, { status: 1, errorMessage: 1 }).lean();
+    if (current) {
+      job.status = current.status;
+      job.errorMessage = current.errorMessage;
+    }
+    return job;
+  }
+  job.status = "error";
+  job.errorMessage = INTERRUPTED_MESSAGE;
+
+  remixerLog.warn({ jobID: job.jobID, projectID: job.projectID }, "Reaped remixer job that died with its server");
+  const state = job.remixerID
+    ? await ProjectRemixer.findOne({ projectID: { $eq: job.projectID }, remixerID: { $eq: job.remixerID } })
+    : null;
+  if (state) {
+    await saveFailedRunDraft(state, job.createdPages ?? []).catch((err) => {
+      remixerLog.warn({ err, projectID: job.projectID }, "Could not restore the draft of a reaped remixer job");
+    });
+  }
+  return job;
 };
 
 /**
@@ -3299,4 +3405,5 @@ export default {
   mapToRemixerSubPageResponse: mapToRemixerSubPagesResponse,
   mapToRemixerPageDetailsResponse: mapToRemixerPageDetailsResponse,
   runRemixerJob: runRemixerJob,
+  reapStaleRemixerJob: reapStaleRemixerJob,
 };

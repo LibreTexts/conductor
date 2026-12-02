@@ -198,7 +198,8 @@ const saveRemixerProjectState = async (
       projectID: { $eq: id },
       status: { $in: ["pending", "running"] },
     });
-    if (existingJob) {
+    // A job that died with its server would otherwise block saving forever.
+    if (existingJob && (await remixerService.reapStaleRemixerJob(existingJob)).status !== "error") {
       return res.status(400).send({
         err: true,
         errMsg: "A remixer job is already pending or running for this project.",
@@ -283,7 +284,8 @@ const publishRemixerProject = async (
       projectID: { $eq: id },
       status: { $in: ["pending", "running"] },
     });
-    if (existingJob) {
+    // A job that died with its server would otherwise block publishing forever.
+    if (existingJob && (await remixerService.reapStaleRemixerJob(existingJob)).status !== "error") {
       return res.status(400).send({
         err: true,
         errMsg: "A remixer job is already pending or running for this project.",
@@ -420,12 +422,19 @@ const getRemixerJobStatus = async (
         errorMessage: 1,
         createdPages: 1,
         skippedPages: 1,
+        // Read by the reaper only; stripped from the response below.
+        jobID: 1,
+        projectID: 1,
+        remixerID: 1,
+        updatedAt: 1,
         _id: 0,
       },
-    ).sort({ _id: -1 });
+    ).sort({ _id: -1 }).lean();
+    if (job) await remixerService.reapStaleRemixerJob(job);
+    const { status, messages, errorMessage, createdPages, skippedPages } = job ?? {};
     return res.send({
       err: false,
-      job: job,
+      job: job ? { status, messages, errorMessage, createdPages, skippedPages } : null,
     });
   } catch (err) {
     remixerLog.error({ err }, "getRemixerJobStatus unexpected error");

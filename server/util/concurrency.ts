@@ -7,6 +7,8 @@
  *
  * Results keep input order. `fn` rejecting rejects the whole call, so callers
  * that want per-item failures to be survivable must handle them inside `fn`.
+ * After a failure no new items start, and the call rejects only once the
+ * running ones settle, so no work outlives it.
  */
 export async function mapWithConcurrency<T, R>(
   items: T[],
@@ -15,17 +17,26 @@ export async function mapWithConcurrency<T, R>(
 ): Promise<R[]> {
   const results = new Array<R>(items.length);
   let cursor = 0;
+  let failed = false;
 
   const workers = Array.from(
     { length: Math.min(limit, items.length) },
     async () => {
-      while (cursor < items.length) {
+      while (!failed && cursor < items.length) {
         const index = cursor++;
-        results[index] = await fn(items[index]);
+        try {
+          results[index] = await fn(items[index]);
+        } catch (err) {
+          failed = true;
+          throw err;
+        }
       }
     }
   );
 
-  await Promise.all(workers);
+  const rejected = (await Promise.allSettled(workers)).find(
+    (outcome): outcome is PromiseRejectedResult => outcome.status === "rejected"
+  );
+  if (rejected) throw rejected.reason;
   return results;
 }
