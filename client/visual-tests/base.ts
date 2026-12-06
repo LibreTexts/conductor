@@ -3,9 +3,11 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import percySnapshot from '@percy/playwright';
 import { mockConductorApi } from './mocks/api';
+import { visualConfig, captures } from './config';
+import { VISUAL_STEPS } from '../../shared/visual-test-config';
 
 /** Desktop + mobile widths used for Percy / local snapshots. */
-export const PERCY_WIDTHS = [375, 1280] as const;
+export const PERCY_WIDTHS = visualConfig.widths;
 
 const LOCAL_SCREENSHOT_DIR = path.join('test-results', 'visual');
 
@@ -15,13 +17,16 @@ export function usesRealBackend(): boolean {
 
 /**
  * Mock API calls by default (CI has no backend). Real mode leaves API requests
- * untouched. Both modes block the external support widget for stable snapshots.
+ * untouched. Both modes block the external support widget for stable snapshots;
+ * the CDN's logos and icons (the header's) still load.
  */
 export async function stabilizeAppShell(page: Page): Promise<void> {
   if (!usesRealBackend()) {
     await mockConductorApi(page);
   }
-  await page.route('https://cdn.libretexts.net/**', (route) => route.abort());
+  await page.route('https://cdn.libretexts.net/**', (route) =>
+    /^\/(Logos|Icons)\//.test(new URL(route.request().url()).pathname) ? route.fallback() : route.abort(),
+  );
 }
 
 function shouldCaptureLocal(): boolean {
@@ -42,6 +47,9 @@ export async function captureVisualSnapshot(
   page: Page,
   name: string,
 ): Promise<void> {
+  const step = VISUAL_STEPS.find(s => 'snapshot' in s &&
+    (name === s.snapshot || (s.id.startsWith('books.') && name.startsWith(`${s.snapshot} `))));
+  if (step && !captures(step.id)) return;
   if (shouldCapturePercy()) {
     await percySnapshot(page, name, {
       widths: [...PERCY_WIDTHS],

@@ -617,7 +617,7 @@ const ProjectTimeline = (props) => {
                                 </Grid.Row>
                                 <Grid.Row>
                                     <Grid.Column>
-                                        <Header as='h2' dividing className='mt-1p'>Timeline</Header>
+                                        <Header data-testid='project-timeline-heading' as='h2' dividing className='mt-1p'>Timeline</Header>
                                         <Segment
                                             id='project-timeline-segment'
                                             size='large'

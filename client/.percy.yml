@@ -1,0 +1,6 @@
+version: 2
+discovery:
+  # Percy re-renders snapshots in its own browser and keeps only same-host
+  # assets by default; the header's logos come from the LibreTexts CDN.
+  allowed-hostnames:
+    - cdn.libretexts.net

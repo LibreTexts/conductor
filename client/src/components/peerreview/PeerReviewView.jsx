@@ -234,7 +234,7 @@ const PeerReviewView = ({
             </Modal.Body>
             <Modal.Footer>
                 <div className="flex justify-end">
-                    <Button onClick={onClose}>Done</Button>
+                    <Button data-testid="peerreview-done" onClick={onClose}>Done</Button>
                 </div>
             </Modal.Footer>
         </Modal>

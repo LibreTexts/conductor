@@ -42,6 +42,8 @@ export default defineConfig({
   reporter: process.env.CI ? 'github' : 'list',
   use: {
     baseURL: 'http://localhost:3000',
+    // Dates render in Pacific time, as on the team's live pages, on any machine (CI is UTC).
+    timezoneId: 'America/Los_Angeles',
     trace: 'on-first-retry',
     ...(headed
       ? { launchOptions: { slowMo: 300 } }

@@ -500,7 +500,7 @@ const ProjectPeerReview = (props) => {
                                 <Grid.Row>
                                     {canViewDetails &&
                                         <Grid.Column>
-                                            <Header as='h2' dividing className='mt-1p'>Peer Reviews</Header>
+                                            <Header data-testid='peerreview-heading' as='h2' dividing className='mt-1p'>Peer Reviews</Header>
                                             {prSettingsSaved && (
                                                 <Message
                                                     positive
@@ -594,7 +594,7 @@ const ProjectPeerReview = (props) => {
                                                                 const itemDate = new Date(item.createdAt);
                                                                 item.dateTime = date.format(itemDate, 'MMM DDD, YYYY h:mm A');
                                                                 return (
-                                                                    <List.Item key={item.peerReviewID}>
+                                                                    <List.Item data-testid='peerreview-row' data-review-id={item.peerReviewID} key={item.peerReviewID}>
                                                                         <div className='flex-row-div mt-05p mb-05p'>
                                                                             <div className='left-flex'>
                                                                                 <div className='flex-col-div'>
@@ -621,6 +621,8 @@ const ProjectPeerReview = (props) => {
                                                                                 <Popup
                                                                                     trigger={(
                                                                                         <Button
+                                                                                            data-testid='peerreview-open'
+                                                                                            aria-label='View Review'
                                                                                             icon='eye'
                                                                                             color='blue'
                                                                                             onClick={() => openReviewViewModal(item)}
@@ -663,6 +665,8 @@ const ProjectPeerReview = (props) => {
                                                 <Button
                                                     compact
                                                     floated='right'
+                                                    data-testid='peerreview-discussion-toggle'
+                                                    aria-expanded={showDiscussion}
                                                     onClick={handleChangeDiscussionVis}
                                                 >
                                                     Hide
@@ -671,6 +675,7 @@ const ProjectPeerReview = (props) => {
                                             <Segment
                                                 size='large'
                                                 raised
+                                                data-testid='peerreview-discussion'
                                                 className='project-discussion-segment mb-4p'
                                             >
                                                 <Messaging
@@ -690,6 +695,8 @@ const ProjectPeerReview = (props) => {
                                                 <Header as='h2' className='project-hiddensection-heading'>Peer Review Discussion</Header>
                                                 <Button
                                                     floated='right'
+                                                    data-testid='peerreview-discussion-toggle'
+                                                    aria-expanded={showDiscussion}
                                                     onClick={handleChangeDiscussionVis}
                                                 >
                                                     Show

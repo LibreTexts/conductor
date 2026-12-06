@@ -1,34 +1,26 @@
 import type { Page } from '@playwright/test';
 import { expect } from '@playwright/test';
 import { captureVisualSnapshot } from '../../../base';
-import { clickOn, goToPage, wait0s, wait5s } from '../../../utils';
+import { visualConfig, enabled } from '../../../config';
+import { control } from '../../../utils/controls';
+import { goToPage, wait5s } from '../../../utils';
 
-/** 1-based catalog positions to open (same steps for each). */
-const BOOK_POSITIONS = [1, 3, 5] as const;
-
-/**
- * Commons books flow: for each of the 1st, 3rd, and 5th catalog cards,
- * screenshot the catalog, open the book, then screenshot the book page.
- */
+/** Positions are explicit test data; the resulting book URL identifies the selected card. */
 export async function openCommonsBooks(page: Page): Promise<void> {
-  for (const position of BOOK_POSITIONS) {
-    const index = position - 1;
-
+  if (!enabled('books.catalog') && !enabled('books.detail')) return;
+  for (const position of visualConfig.bookPositions) {
     await goToPage(page, '/', wait5s);
-
-    const bookLink = page.locator('a[href^="/book/"]').nth(index);
-    await expect(bookLink).toBeVisible({ timeout: 30_000 });
-
-    await captureVisualSnapshot(
-      page,
-      `Commons catalog before book ${position}`,
-    );
-
-    await clickOn(page, 'a[href^="/book/"]', wait0s, wait5s, index);
-
-    await captureVisualSnapshot(
-      page,
-      `Commons after opening book ${position}`,
-    );
+    const book = page.locator('a[href^="/book/"]').nth(position - 1);
+    await expect(book).toBeVisible({ timeout: 30_000 });
+    await captureVisualSnapshot(page, `Commons catalog before book ${position}`);
+    if (enabled('books.detail')) {
+      const href = await book.getAttribute('href');
+      if (!href || !/^\/book\/[a-zA-Z0-9_-]+$/.test(href)) throw new Error('Invalid book link in the catalog');
+      await (await control('Selected catalog book', [page.locator(`a[href="${href}"]`)])).click();
+      await expect(page).toHaveURL(new RegExp(`${href}$`));
+      await wait5s(page);
+      await captureVisualSnapshot(page, `Commons after opening book ${position}`);
+    }
   }
+  await page.goto('/home');
 }

@@ -158,6 +158,7 @@ const FallbackAuth = () => {
             >
               <Stack gap="md" className="mt-4">
                 <Input
+                  data-testid="login-email"
                   id="email"
                   name="email"
                   label="Email"
@@ -171,6 +172,7 @@ const FallbackAuth = () => {
                   autoComplete="username"
                 />
                 <Input
+                  data-testid="login-password"
                   id="password"
                   name="password"
                   label="Password"
@@ -184,6 +186,7 @@ const FallbackAuth = () => {
                   autoComplete="current-password"
                 />
                 <Button
+                  data-testid="login-submit"
                   type="submit"
                   variant="primary"
                   size="lg"

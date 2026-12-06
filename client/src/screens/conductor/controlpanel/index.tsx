@@ -51,6 +51,7 @@ const ControlPanel = () => {
   }, [user]);
 
   const libretextsMasterTools: ControlPanelListItem[] = [
+    { url: "/controlpanel/visual-tests", icon: <IconListCheck size={20} />, title: "Visual Tests", description: "Configure and run visual regression coverage", roles: ["superAdmin"] },
     {
       url: "/controlpanel/adoptionreports",
       icon: <IconChartLine size={20} />,

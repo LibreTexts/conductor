@@ -3,6 +3,8 @@ import { stabilizeAppShell } from './base';
 import { loginWithFallbackAuth } from './flows/loginWithFallbackAuth';
 import { commons } from './flows/commons/base';
 import { projects } from './flows/projects/base';
+import { enabled, visualConfig } from './config';
+import { captureCount } from '../../shared/visual-test-config';
 
 /**
  * Default visual journey (what CI / `npm run test:visual*` runs).
@@ -21,10 +23,11 @@ test('conductor visual journey: login, books, then projects', async ({
   page,
 }) => {
   await stabilizeAppShell(page);
+  if (!captureCount(visualConfig)) throw new Error('No snapshots selected; enable at least one capture.');
 
   try {
     await loginWithFallbackAuth(page);
-    await commons(page);
+    if (enabled('books')) await commons(page);
     await projects(page);
   } catch (error) {
     console.error('conductor visual journey failed:', error);

@@ -1,6 +1,17 @@
 name: Visual Regression
+run-name: Visual Regression ${{ inputs.config_revision || github.head_ref || github.ref_name }}
 
 on:
+  workflow_dispatch:
+    inputs:
+      visual_config:
+        description: Version 1 visual test configuration JSON (blank uses the committed default)
+        type: string
+        required: false
+      config_revision:
+        description: Saved configuration revision
+        type: string
+        required: false
   pull_request:
     paths: &visual_paths
       - "client/**"
@@ -25,6 +36,11 @@ jobs:
       PERCY_TOKEN: ${{ secrets.PERCY_TOKEN }}
       # No backend runs in CI; visual-tests/mocks/api.ts answers these API calls.
       VITE_DEV_BASE_URL: http://localhost:5000
+      VISUAL_USE_REAL_BACKEND: '0'
+      VISUAL_CONFIG_JSON: ${{ inputs.visual_config }}
+      # Ad-hoc configurations get their own Percy branch; they do not replace CI baselines.
+      PERCY_BRANCH: ${{ github.event_name == 'workflow_dispatch' && format('visual-config/{0}/{1}', github.ref_name, inputs.config_revision || github.run_id) || '' }}
+      PERCY_TARGET_BRANCH: ${{ github.event_name == 'workflow_dispatch' && github.ref_name || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,6 +52,9 @@ jobs:
           cache-dependency-path: client/package-lock.json
       - name: Install dependencies
         run: npm ci
+      - name: Record effective configuration
+        run: |
+          node -e 'const fs = require("node:fs"); const config = process.env.VISUAL_CONFIG_JSON || fs.readFileSync("../shared/visual-test-config.json", "utf8"); fs.writeFileSync("/tmp/visual-test-config.json", JSON.stringify(JSON.parse(config), null, 2));'
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
       - name: Run visual regression test
@@ -46,3 +65,12 @@ jobs:
             echo "PERCY_TOKEN is not configured; running the browser test without uploading snapshots."
             npm run test:visual:local
           fi
+      - name: Upload run configuration and local captures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-test-results-${{ github.run_id }}
+          path: |
+            /tmp/visual-test-config.json
+            client/test-results/
+          retention-days: 14

@@ -51,6 +51,7 @@ import supportQueuesAPI from "./api/supportqueues.js";
 import projectInvitationsAPI from "./api/projectinvitations.js";
 import * as shapeshiftAPI from "./api/shapeshift.js";
 import * as bookBotsAPI from "./api/book-bots.js";
+import * as visualTestsAPI from "./api/visual-tests.js";
 import * as publishAPI from "./api/publish.js";
 
 import * as storeValidators from "./api/validators/store.js";
@@ -3800,6 +3801,24 @@ router.route('/project/:projectID/publish/compile').post(
   authAPI.checkHasRoleMiddleware("libretexts", "superadmin"),
   middleware.validateZod(PublishValidators.PublishStepValidator),
   catchInternal((req, res) => publishAPI.submitPublishCompile(req, res)),
+);
+
+router.route('/visual-tests').get(
+  authAPI.verifyRequest,
+  authAPI.getUserAttributes,
+  authAPI.checkHasRoleMiddleware("libretexts", "superadmin"),
+  catchInternal((req, res) => visualTestsAPI.getVisualTests(req, res)),
+).post(
+  authAPI.verifyRequest,
+  authAPI.getUserAttributes,
+  authAPI.checkHasRoleMiddleware("libretexts", "superadmin"),
+  catchInternal((req, res) => visualTestsAPI.saveVisualTests(req, res)),
+);
+router.route('/visual-tests/runs').post(
+  authAPI.verifyRequest,
+  authAPI.getUserAttributes,
+  authAPI.checkHasRoleMiddleware("libretexts", "superadmin"),
+  catchInternal((req, res) => visualTestsAPI.runVisualTests(req, res)),
 );
 
 router.route('/book-bots/editor-preprocess').post(

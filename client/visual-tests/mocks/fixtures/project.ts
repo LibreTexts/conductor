@@ -1,6 +1,7 @@
+import { visualConfig } from '../../config';
 /** Stable sample data for the selected project; never reads or edits the live record. */
 export const project = {
-  projectID: 'W1YJsDeypu',
+  projectID: visualConfig.projectID,
   orgID: 'libretexts',
   title: '123',
   status: 'open',
@@ -25,6 +26,8 @@ export const project = {
   defaultFileLicense: { name: '', version: '', url: '', sourceURL: '', modifiedFromSource: false, additionalTerms: '' },
   didCreateWorkbench: true, didMigrateWorkbench: false, didRequestPublish: false,
   hasCommonsBook: false, hasTrafficAnalyticsConfigured: false, allowAnonPR: true,
+  // Peer Review's "Average Rating"; the live project's, from peerreviews.json.
+  rating: 3.5,
   rdmpReqRemix: false, rdmpCurrentStep: '1',
   projectModules: {
     discussion: { enabled: true, order: 1 },

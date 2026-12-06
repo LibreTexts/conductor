@@ -658,6 +658,7 @@ const ManageTeamModal: React.FC<ManageTeamModalProps> = ({
       />
     )}
     <Modal
+      data-testid="project-team-dialog"
       open={show}
       onClose={handleClose}
       size="large"
@@ -863,7 +864,7 @@ const ManageTeamModal: React.FC<ManageTeamModalProps> = ({
         </Form>
       </Modal.Content>
       <Modal.Actions>
-        <Button onClick={handleClose}>Close</Button>
+        <Button data-testid="project-team-close" onClick={handleClose}>Close</Button>
       </Modal.Actions>
     </Modal>
     </>

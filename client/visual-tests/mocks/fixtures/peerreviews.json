@@ -1,0 +1,492 @@
+{
+  "err": false,
+  "reviews": [
+    {
+      "projectID": "W1YJsDeypu",
+      "peerReviewID": "fPeu1CN2o",
+      "rubricID": "libretexts",
+      "rubricTitle": "LibreTexts",
+      "author": "Conductor System",
+      "anonAuthor": false,
+      "authorType": "student",
+      "rating": 4.5,
+      "headings": [
+        {
+          "text": "Comprehensiveness",
+          "order": 2,
+          "_id": "61f35ea46bfef16cc9b66b4d"
+        },
+        {
+          "text": "Content Accuracy",
+          "order": 5,
+          "_id": "61f35ea46bfef16cc9b66b4e"
+        },
+        {
+          "text": "Relevance/Longevity",
+          "order": 8,
+          "_id": "61f35ea46bfef16cc9b66b4f"
+        },
+        {
+          "text": "Clarity",
+          "order": 11,
+          "_id": "61f35ea46bfef16cc9b66b50"
+        },
+        {
+          "text": "Consistency",
+          "order": 14,
+          "_id": "61f35ea46bfef16cc9b66b51"
+        },
+        {
+          "text": "Modularity",
+          "order": 17,
+          "_id": "61f35ea46bfef16cc9b66b52"
+        },
+        {
+          "text": "Organization/Structure/Flow",
+          "order": 20,
+          "_id": "61f35ea46bfef16cc9b66b53"
+        },
+        {
+          "text": "Interface",
+          "order": 23,
+          "_id": "61f35ea46bfef16cc9b66b54"
+        },
+        {
+          "text": "Grammatical Errors",
+          "order": 26,
+          "_id": "61f35ea46bfef16cc9b66b55"
+        },
+        {
+          "text": "Cultural Relevance",
+          "order": 29,
+          "_id": "61f35ea46bfef16cc9b66b56"
+        }
+      ],
+      "textBlocks": [
+        {
+          "text": "The LibreTexts rubric is based on the Open Textbooks Review Criteria from [Open Textbook Library](https://open.umn.edu/opentextbooks/reviews/rubric), originally developed by [BCcampus](http://open.bccampus.ca/). It is licensed under a [Creative Commons Attribution 3.0 Unported](http://creativecommons.org/licenses/by/3.0/) license.",
+          "order": 1,
+          "_id": "61f35ea46bfef16cc9b66b57"
+        }
+      ],
+      "responses": [
+        {
+          "promptType": "5-likert",
+          "promptText": "The text covers all areas and ideas of the subject appropriately and provides an effective index and/or glossary.",
+          "promptRequired": true,
+          "order": 3,
+          "likertResponse": 5,
+          "_id": "6776085bb79400b2e806963b",
+          "promptOptions": []
+        },
+        {
+          "promptType": "5-likert",
+          "promptText": "Content is accurate, error-free and unbiased.",
+          "promptRequired": true,
+          "order": 6,
+          "likertResponse": 5,
+          "_id": "6776085bb79400b2e806963c",
+          "promptOptions": []
+        },
+        {
+          "promptType": "5-likert",
+          "promptText": "Content is up-to-date, but not in a way that will quickly make the text obsolete within a short period of time. The text is written and/or arranged in such a way that necessary updates will be relatively easy and straightforward to implement.",
+          "promptRequired": true,
+          "order": 9,
+          "likertResponse": 5,
+          "_id": "6776085bb79400b2e806963d",
+          "promptOptions": []
+        },
+        {
+          "promptType": "5-likert",
+          "promptText": "The text is written in lucid, accessible prose, and provides adequate context for any jargon/technical terminology used.",
+          "promptRequired": true,
+          "order": 12,
+          "likertResponse": 5,
+          "_id": "6776085bb79400b2e806963e",
+          "promptOptions": []
+        },
+        {
+          "promptType": "5-likert",
+          "promptText": "The text is internally consistent in terms of terminology and framework.",
+          "promptRequired": true,
+          "order": 15,
+          "likertResponse": 5,
+          "_id": "6776085bb79400b2e806963f",
+          "promptOptions": []
+        },
+        {
+          "promptType": "5-likert",
+          "promptText": "The text is easily and readily divisible into smaller reading sections that can be assigned at different points within the course (i.e., enormous blocks of text without subheadings should be avoided). The text should not be overly self-referential, and should be easily reorganized and realigned with various subunits of a course without presenting much disruption to the reader.",
+          "promptRequired": true,
+          "order": 18,
+          "likertResponse": 5,
+          "_id": "6776085bb79400b2e8069640",
+          "promptOptions": []
+        },
+        {
+          "promptType": "5-likert",
+          "promptText": "The topics in the text are presented in a logical, clear fashion.",
+          "promptRequired": true,
+          "order": 21,
+          "likertResponse": 5,
+          "_id": "6776085bb79400b2e8069641",
+          "promptOptions": []
+        },
+        {
+          "promptType": "5-likert",
+          "promptText": "The text is free of significant interface issues, including navigation problems, distortion of images/charts, and any other display features that may distract or confuse the reader.",
+          "promptRequired": true,
+          "order": 24,
+          "likertResponse": 5,
+          "_id": "6776085bb79400b2e8069642",
+          "promptOptions": []
+        },
+        {
+          "promptType": "5-likert",
+          "promptText": "The text contains no grammatical errors.",
+          "promptRequired": true,
+          "order": 27,
+          "likertResponse": 5,
+          "_id": "6776085bb79400b2e8069643",
+          "promptOptions": []
+        },
+        {
+          "promptType": "5-likert",
+          "promptText": "The text is not culturally insensitive or offensive in any way. It should make use of examples that are inclusive of a variety of races, ethnicities, and backgrounds.",
+          "promptRequired": true,
+          "order": 30,
+          "likertResponse": 5,
+          "_id": "6776085bb79400b2e8069644",
+          "promptOptions": []
+        },
+        {
+          "promptType": "text",
+          "promptText": "Additional comments on Comprehensiveness",
+          "promptRequired": false,
+          "promptOptions": [],
+          "order": 4,
+          "_id": "61f35ea46bfef16cc9b66b59"
+        },
+        {
+          "promptType": "text",
+          "promptText": "Additional comments on Content Accuracy",
+          "promptRequired": false,
+          "promptOptions": [],
+          "order": 7,
+          "_id": "61f35ea46bfef16cc9b66b5b"
+        },
+        {
+          "promptType": "text",
+          "promptText": "Additional comments on Relevance/Longevity",
+          "promptRequired": false,
+          "promptOptions": [],
+          "order": 10,
+          "_id": "61f35ea46bfef16cc9b66b5d"
+        },
+        {
+          "promptType": "text",
+          "promptText": "Additional comments on Clarity",
+          "promptRequired": false,
+          "promptOptions": [],
+          "order": 13,
+          "_id": "61f35ea46bfef16cc9b66b5f"
+        },
+        {
+          "promptType": "text",
+          "promptText": "Additional comments on Consistency",
+          "promptRequired": false,
+          "promptOptions": [],
+          "order": 16,
+          "_id": "61f35ea46bfef16cc9b66b61"
+        },
+        {
+          "promptType": "text",
+          "promptText": "Additional Comments on Modularity",
+          "promptRequired": false,
+          "promptOptions": [],
+          "order": 19,
+          "_id": "61f35ea46bfef16cc9b66b63"
+        },
+        {
+          "promptType": "text",
+          "promptText": "Additional comments on Organization/Structure/Flow",
+          "promptRequired": false,
+          "promptOptions": [],
+          "order": 22,
+          "_id": "61f35ea46bfef16cc9b66b65"
+        },
+        {
+          "promptType": "text",
+          "promptText": "Additional Comments on Interface",
+          "promptRequired": false,
+          "promptOptions": [],
+          "order": 25,
+          "_id": "61f35ea46bfef16cc9b66b67"
+        },
+        {
+          "promptType": "text",
+          "promptText": "Additional comments on Grammatical Errors",
+          "promptRequired": false,
+          "promptOptions": [],
+          "order": 28,
+          "_id": "61f35ea46bfef16cc9b66b69"
+        },
+        {
+          "promptType": "text",
+          "promptText": "Additional comments on Cultural Relevance",
+          "promptRequired": false,
+          "promptOptions": [],
+          "order": 31,
+          "_id": "61f35ea46bfef16cc9b66b6b"
+        }
+      ],
+      "createdAt": "2025-01-02T03:30:35.541Z",
+      "updatedAt": "2025-01-02T03:30:35.541Z"
+    },
+    {
+      "projectID": "W1YJsDeypu",
+      "peerReviewID": "jbcDoemWs",
+      "rubricID": "libretexts",
+      "rubricTitle": "LibreTexts",
+      "author": "Conductor System",
+      "anonAuthor": false,
+      "authorType": "instructor",
+      "rating": 2.5,
+      "headings": [
+        {
+          "text": "Comprehensiveness",
+          "order": 2,
+          "_id": "61f35ea46bfef16cc9b66b4d"
+        },
+        {
+          "text": "Content Accuracy",
+          "order": 5,
+          "_id": "61f35ea46bfef16cc9b66b4e"
+        },
+        {
+          "text": "Relevance/Longevity",
+          "order": 8,
+          "_id": "61f35ea46bfef16cc9b66b4f"
+        },
+        {
+          "text": "Clarity",
+          "order": 11,
+          "_id": "61f35ea46bfef16cc9b66b50"
+        },
+        {
+          "text": "Consistency",
+          "order": 14,
+          "_id": "61f35ea46bfef16cc9b66b51"
+        },
+        {
+          "text": "Modularity",
+          "order": 17,
+          "_id": "61f35ea46bfef16cc9b66b52"
+        },
+        {
+          "text": "Organization/Structure/Flow",
+          "order": 20,
+          "_id": "61f35ea46bfef16cc9b66b53"
+        },
+        {
+          "text": "Interface",
+          "order": 23,
+          "_id": "61f35ea46bfef16cc9b66b54"
+        },
+        {
+          "text": "Grammatical Errors",
+          "order": 26,
+          "_id": "61f35ea46bfef16cc9b66b55"
+        },
+        {
+          "text": "Cultural Relevance",
+          "order": 29,
+          "_id": "61f35ea46bfef16cc9b66b56"
+        }
+      ],
+      "textBlocks": [
+        {
+          "text": "The LibreTexts rubric is based on the Open Textbooks Review Criteria from [Open Textbook Library](https://open.umn.edu/opentextbooks/reviews/rubric), originally developed by [BCcampus](http://open.bccampus.ca/). It is licensed under a [Creative Commons Attribution 3.0 Unported](http://creativecommons.org/licenses/by/3.0/) license.",
+          "order": 1,
+          "_id": "61f35ea46bfef16cc9b66b57"
+        }
+      ],
+      "responses": [
+        {
+          "promptType": "5-likert",
+          "promptText": "The text covers all areas and ideas of the subject appropriately and provides an effective index and/or glossary.",
+          "promptRequired": true,
+          "order": 3,
+          "likertResponse": 5,
+          "_id": "6a46a674f81784ddd7480158",
+          "promptOptions": []
+        },
+        {
+          "promptType": "5-likert",
+          "promptText": "Content is accurate, error-free and unbiased.",
+          "promptRequired": true,
+          "order": 6,
+          "likertResponse": 5,
+          "_id": "6a46a674f81784ddd7480159",
+          "promptOptions": []
+        },
+        {
+          "promptType": "5-likert",
+          "promptText": "Content is up-to-date, but not in a way that will quickly make the text obsolete within a short period of time. The text is written and/or arranged in such a way that necessary updates will be relatively easy and straightforward to implement.",
+          "promptRequired": true,
+          "order": 9,
+          "likertResponse": 5,
+          "_id": "6a46a674f81784ddd748015a",
+          "promptOptions": []
+        },
+        {
+          "promptType": "5-likert",
+          "promptText": "The text is written in lucid, accessible prose, and provides adequate context for any jargon/technical terminology used.",
+          "promptRequired": true,
+          "order": 12,
+          "likertResponse": 4,
+          "_id": "6a46a674f81784ddd748015b",
+          "promptOptions": []
+        },
+        {
+          "promptType": "5-likert",
+          "promptText": "The text is internally consistent in terms of terminology and framework.",
+          "promptRequired": true,
+          "order": 15,
+          "likertResponse": 4,
+          "_id": "6a46a674f81784ddd748015c",
+          "promptOptions": []
+        },
+        {
+          "promptType": "5-likert",
+          "promptText": "The text is easily and readily divisible into smaller reading sections that can be assigned at different points within the course (i.e., enormous blocks of text without subheadings should be avoided). The text should not be overly self-referential, and should be easily reorganized and realigned with various subunits of a course without presenting much disruption to the reader.",
+          "promptRequired": true,
+          "order": 18,
+          "likertResponse": 5,
+          "_id": "6a46a674f81784ddd748015d",
+          "promptOptions": []
+        },
+        {
+          "promptType": "5-likert",
+          "promptText": "The topics in the text are presented in a logical, clear fashion.",
+          "promptRequired": true,
+          "order": 21,
+          "likertResponse": 5,
+          "_id": "6a46a674f81784ddd748015e",
+          "promptOptions": []
+        },
+        {
+          "promptType": "5-likert",
+          "promptText": "The text is free of significant interface issues, including navigation problems, distortion of images/charts, and any other display features that may distract or confuse the reader.",
+          "promptRequired": true,
+          "order": 24,
+          "likertResponse": 5,
+          "_id": "6a46a674f81784ddd748015f",
+          "promptOptions": []
+        },
+        {
+          "promptType": "5-likert",
+          "promptText": "The text contains no grammatical errors.",
+          "promptRequired": true,
+          "order": 27,
+          "likertResponse": 3,
+          "_id": "6a46a674f81784ddd7480160",
+          "promptOptions": []
+        },
+        {
+          "promptType": "5-likert",
+          "promptText": "The text is not culturally insensitive or offensive in any way. It should make use of examples that are inclusive of a variety of races, ethnicities, and backgrounds.",
+          "promptRequired": true,
+          "order": 30,
+          "likertResponse": 3,
+          "_id": "6a46a674f81784ddd7480161",
+          "promptOptions": []
+        },
+        {
+          "promptType": "text",
+          "promptText": "Additional comments on Comprehensiveness",
+          "promptRequired": false,
+          "promptOptions": [],
+          "order": 4,
+          "_id": "61f35ea46bfef16cc9b66b59"
+        },
+        {
+          "promptType": "text",
+          "promptText": "Additional comments on Content Accuracy",
+          "promptRequired": false,
+          "promptOptions": [],
+          "order": 7,
+          "_id": "61f35ea46bfef16cc9b66b5b"
+        },
+        {
+          "promptType": "text",
+          "promptText": "Additional comments on Relevance/Longevity",
+          "promptRequired": false,
+          "promptOptions": [],
+          "order": 10,
+          "_id": "61f35ea46bfef16cc9b66b5d"
+        },
+        {
+          "promptType": "text",
+          "promptText": "Additional comments on Clarity",
+          "promptRequired": false,
+          "promptOptions": [],
+          "order": 13,
+          "_id": "61f35ea46bfef16cc9b66b5f"
+        },
+        {
+          "promptType": "text",
+          "promptText": "Additional comments on Consistency",
+          "promptRequired": false,
+          "promptOptions": [],
+          "order": 16,
+          "_id": "61f35ea46bfef16cc9b66b61"
+        },
+        {
+          "promptType": "text",
+          "promptText": "Additional Comments on Modularity",
+          "promptRequired": false,
+          "promptOptions": [],
+          "order": 19,
+          "_id": "61f35ea46bfef16cc9b66b63"
+        },
+        {
+          "promptType": "text",
+          "promptText": "Additional comments on Organization/Structure/Flow",
+          "promptRequired": false,
+          "promptOptions": [],
+          "order": 22,
+          "_id": "61f35ea46bfef16cc9b66b65"
+        },
+        {
+          "promptType": "text",
+          "promptText": "Additional Comments on Interface",
+          "promptRequired": false,
+          "promptOptions": [],
+          "order": 25,
+          "_id": "61f35ea46bfef16cc9b66b67"
+        },
+        {
+          "promptType": "text",
+          "promptText": "Additional comments on Grammatical Errors",
+          "promptRequired": false,
+          "promptOptions": [],
+          "order": 28,
+          "_id": "61f35ea46bfef16cc9b66b69"
+        },
+        {
+          "promptType": "text",
+          "promptText": "Additional comments on Cultural Relevance",
+          "promptRequired": false,
+          "promptOptions": [],
+          "order": 31,
+          "_id": "61f35ea46bfef16cc9b66b6b"
+        }
+      ],
+      "createdAt": "2026-07-02T17:57:08.897Z",
+      "updatedAt": "2026-07-02T17:57:08.897Z"
+    }
+  ],
+  "averageRating": 3.5
+}

@@ -11,8 +11,8 @@ Playwright + Percy. Shared helpers live in `client/visual-tests/base.ts` and
 2. Go to Commons `/`, then for the 1st, 3rd, and 5th books: screenshot catalog,
    open the book, screenshot again
 3. Return Home, open My Projects, then project `W1YJsDeypu?reviewer=true`.
-   Capture the list, detail, Edit Properties, Manage Team, Timeline, Peer Review,
-   and More Tools menu, then return Home.
+   Capture the list, detail, Edit Properties, Manage Team, Timeline, More Tools,
+   Peer Review, its discussion, and one opened review, then return Home.
 
 That is a single browser / single test with multiple Percy snapshots in one build —
 not separate login/books/projects tests. Projects lives in its own
@@ -21,6 +21,87 @@ not separate login/books/projects tests. Projects lives in its own
 Projects only opens views and closes dialogs; it never saves, publishes, pins,
 or submits a review. Its API write guard aborts unexpected mutations and fails
 the test. External project tools are not followed.
+
+## Superadmin flow editor
+
+Open **Control Panel → Visual Tests** (`/controlpanel/visual-tests`). Both the
+screen and its API are restricted to LibreTexts superadmins. The Davis React UI
+uses collapsible Books and Projects sections, one switch per screenshot, and a
+flow-level switch to skip an entire flow. Sign-in is a prerequisite; its screenshot
+is optional. Saved selections can be restored from the collapsed history section.
+The Run button and branch selector appear only when the GitHub runner is connected.
+
+The screen edits **coverage only**. Project ID, catalog positions, and widths stay
+fixed to the committed defaults. Loading an older saved selection restores its
+coverage, not its old fixture settings. Fixture settings can still be changed in
+the repository configuration by a developer. The UI no longer exposes project IDs,
+book positions, viewport controls, JSON import/export, or terminal commands.
+
+Disabling a **screenshot** keeps the navigation needed by other screens. Disabling
+a **flow** skips that flow and its children without forgetting their selections.
+Unsupported new actions still need a code implementation.
+
+`shared/visual-test-config.json` is the versioned default for local and CI runs.
+The shared validator rejects unknown actions, malformed IDs, unsupported widths,
+and incompatible configuration versions. To change automatic PR coverage, edit
+and commit that file in the same PR. Saving a database revision
+does **not** silently change CI coverage or Git history.
+
+To run a custom configuration file locally, from `client`:
+
+```sh
+VISUAL_CONFIG_PATH=/absolute/path/visual-test-config.json npm run test:visual:mock:headed
+```
+
+The configuration is loaded once per worker. `VISUAL_CONFIG_JSON` is the CI
+override and takes precedence over `VISUAL_CONFIG_PATH`, then the committed
+default. Snapshot names stay stable independently of editor labels. Changing
+the test data can itself cause a visual difference; compare like configurations.
+
+### Connecting the Run button
+
+Configure these **server-only** environment variables:
+
+- `VISUAL_TEST_GITHUB_TOKEN`: a GitHub token with Actions write permission for
+  the target repository. Never put it in a `VITE_` variable or commit it.
+- `VISUAL_TEST_GITHUB_REPOSITORY`: defaults to `LibreTexts/conductor`.
+- `VISUAL_TEST_GITHUB_REFS`: comma-separated allowed branches; defaults to `staging`.
+
+The visual workflow must support `workflow_dispatch` in GitHub and be available
+on the selected ref. The Run button saves the current configuration as a revision
+and sends that exact revision to the fixed workflow. It never executes shell code
+on the application server. GitHub's workflow-dispatch API returns the run URL;
+the UI links to its progress and Percy build output. See
+[GitHub workflow dispatch documentation](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event).
+
+Manual runs use `visual-config/<branch>/<revision>` as their Percy branch and
+the selected branch as their comparison target. They do not replace the normal
+PR/push baseline. GitHub artifacts include the effective configuration and any
+local captures/traces. Percy uploads still need the repository's `PERCY_TOKEN`.
+Without runner credentials, editing and saving selections remain available, and
+remote run controls are hidden. No GitHub workflow is dispatched by the editor's automated tests.
+
+## Resilient selectors
+
+Actions use explicit `data-testid` contracts plus narrowly scoped alternatives
+(existing DOM IDs, exact routes, accessible labels, or a known review row).
+`visual-tests/utils/controls.ts` deduplicates alternatives matching the same DOM
+element. Exactly one visible match is required; zero or conflicting matches fail.
+Fallback use is logged. Disabled controls still fail normal Playwright actionability
+checks rather than switching to a different action. Broad color/position classes
+are not used to guess which button to click.
+
+A text change alone or a missing test ID can therefore be tolerated. Removing
+all identifiers, changing routes/workflows, or introducing ambiguous controls
+still requires updating the tests. Expectations after navigation remain in place.
+See [Playwright locators](https://playwright.dev/docs/locators).
+
+Focused checks, from `client`:
+
+```sh
+npx vitest run src/screens/conductor/controlpanel/VisualTests/config.test.ts
+VISUAL_USE_REAL_BACKEND=0 VITE_DEV_BASE_URL=http://localhost:5000 npm run test:visual:isolated -- isolated/contracts
+```
 
 ## Mocked API (no backend needed)
 

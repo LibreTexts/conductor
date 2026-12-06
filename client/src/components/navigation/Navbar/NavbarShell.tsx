@@ -109,6 +109,7 @@ const NavbarShell: React.FC<NavbarShellProps> = ({
           )}
           {mobileDrawerItems && (
             <IconButton
+              data-testid="navigation-toggle"
               ref={hamburgerRef}
               icon={menuOpen ? <IconX /> : <IconMenu2 />}
               aria-label={

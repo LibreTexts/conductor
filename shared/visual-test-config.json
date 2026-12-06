@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "projectID": "W1YJsDeypu",
+  "bookPositions": [1, 3, 5],
+  "widths": [375, 1280],
+  "steps": {
+    "login": { "enabled": true, "snapshot": true },
+    "books": { "enabled": true, "snapshot": false },
+    "books.catalog": { "enabled": true, "snapshot": true },
+    "books.detail": { "enabled": true, "snapshot": true },
+    "projects": { "enabled": true, "snapshot": false },
+    "projects.list": { "enabled": true, "snapshot": true },
+    "projects.detail": { "enabled": true, "snapshot": true },
+    "projects.detail.properties": { "enabled": true, "snapshot": true },
+    "projects.detail.team": { "enabled": true, "snapshot": true },
+    "projects.detail.tools": { "enabled": true, "snapshot": true },
+    "projects.timeline": { "enabled": true, "snapshot": true },
+    "projects.peerreview": { "enabled": true, "snapshot": true },
+    "projects.peerreview.discussion": { "enabled": true, "snapshot": true },
+    "projects.peerreview.view": { "enabled": true, "snapshot": true }
+  }
+}

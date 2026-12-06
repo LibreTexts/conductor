@@ -70,6 +70,7 @@ const ConductorNavItems: React.FC<ConductorNavItemsProps> = ({
       </li>
       <li>
         <Link
+          data-testid="navigation-projects"
           to="/projects"
           className={`${menuItemBase} ${activeItem === "projects" ? menuItemActive : menuItemInactive}`}
           aria-current={activeItem === "projects" ? "page" : undefined}

@@ -26,6 +26,7 @@ const CollectionDetail = lazyWithRetry(() => import('./screens/conductor/control
 const QRCodeGenerator = lazyWithRetry(() => import('./screens/conductor/controlpanel/QRCodeGenerator'));
 const CentralIdentityOrganizationView = lazyWithRetry(() => import('./screens/conductor/controlpanel/CentralIdentity/CentralIdentityOrganizationView'));
 const CentralIdentitySystemView = lazyWithRetry(() => import('./screens/conductor/controlpanel/CentralIdentity/CentralIdentitySystemView'));
+const VisualTests = lazyWithRetry(() => import('./screens/conductor/controlpanel/VisualTests'));
 const ControlPanel = lazyWithRetry(() => import('./screens/conductor/controlpanel'));
 import EventsManager from './screens/conductor/controlpanel/EventsManager';
 import EventRegistration from './screens/conductor/OrgEvents/EventRegistration';
@@ -188,6 +189,7 @@ const Conductor = () => {
           <PrivateRoute exact path='/analytics/requestaccess' component={AnalyticsRequestAccess} />
           <PrivateRoute exact path='/analytics/:courseID/:pane?/:settingsPane?' component={AnalyticsCourseView} /> */}
           <PrivateRoute exact path='/controlpanel' component={ControlPanel} />
+          <PrivateRoute exact path='/controlpanel/visual-tests' component={VisualTests} />
           <PrivateRoute exact path='/controlpanel/adoptionreports' component={AdoptionReports} />
           <PrivateRoute exact path='/controlpanel/analyticsrequests' component={AnalyticsRequests} />
           <PrivateRoute exact path='/controlpanel/assettagsmanager' component={AssetTagsManager} />

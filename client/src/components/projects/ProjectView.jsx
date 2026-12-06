@@ -1625,11 +1625,12 @@ const ProjectView = (props) => {
                 }
                 <Grid.Row>
                   <Grid.Column>
-                    <Button.Group fluid>
+                    <Button.Group fluid id='project-toolbar' data-testid='project-toolbar'>
                       {userProjectMember &&
                         <Button
                           color='blue'
                           onClick={openEditInfoModal}
+                          data-testid='project-edit'
                           aria-label='Edit Properties'
                         >
                           <Icon name='edit' />
@@ -1642,6 +1643,7 @@ const ProjectView = (props) => {
                         <Button
                           color='violet'
                           onClick={openTeamModal}
+                          data-testid='project-team'
                           aria-label='Manage Team'
                         >
                           <Icon name='users' />
@@ -1669,6 +1671,7 @@ const ProjectView = (props) => {
                         color='olive'
                         as={Link}
                         to={`${props.match.url}/timeline`}
+                        data-testid='project-timeline'
                         aria-label='Timeline'
                       >
                         <Icon name='clock outline' />
@@ -1682,6 +1685,7 @@ const ProjectView = (props) => {
                             color='orange'
                             as={Link}
                             to={`${props.match.url}/peerreview`}
+                            data-testid='project-peerreview'
                             aria-label='Peer Review'
                           >
                             <Icon name='clipboard list' />
@@ -1690,7 +1694,7 @@ const ProjectView = (props) => {
                             </Breakpoint>
                           </Button>
                       )}
-                      <Dropdown text='More Tools' color='purple' as={Button} className='text-center-force'>
+                      <Dropdown aria-label='More Tools' data-testid='project-more-tools' text='More Tools' color='purple' as={Button} className='text-center-force'>
                         <Dropdown.Menu>
                           {userProjectMember && (
                             <>
@@ -1703,6 +1707,7 @@ const ProjectView = (props) => {
                                 ) : (
                                   <Icon name='attention' />
                                 )}
+                                data-testid='project-flag'
                                 text={hasFlag ? 'Clear flag' : 'Flag Project'}
                                 onClick={() => {
                                   if (hasFlag) openFlagModal('clear')
@@ -1743,7 +1748,7 @@ const ProjectView = (props) => {
                     <Grid>
                       <Grid.Row columns='equal'>
                         <Grid.Column>
-                          <Header as='h2' dividing>Project Properties</Header>
+                          <Header data-testid='project-properties-heading' as='h2' dividing>Project Properties</Header>
                           <div className='mb-1p'>
                             <Header as='span' sub>Status: </Header>
                             <span>{project.status ? capitalizeFirstLetter(project.status) : 'Loading...'}</span>

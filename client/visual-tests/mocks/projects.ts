@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import peerReviews from './fixtures/peerreviews.json';
 import { project } from './fixtures/project';
 
 /** Project-specific read responses. Mutations deliberately have no handlers. */
@@ -16,7 +17,8 @@ export async function mockProjectsApi(page: Page): Promise<void> {
       '/project/threads': { err: false, threads: [] },
       '/commons/import-pressbooks/active': { err: false, job: null },
       '/authors': { err: false, items: [], hasMore: false, total: 0 },
-      '/peerreviews': { err: false, reviews: [], averageRating: 0 },
+      // The live project's two reviews, as GET /peerreviews returned them.
+      '/peerreviews': { ...peerReviews, reviews: peerReviews.reviews.map(review => ({ ...review, projectID: project.projectID })) },
       '/projects/tags/org': { err: false, tags: [] },
       '/c-ids': { err: false, descriptors: [] },
       '/central-identity/adapt-orgs': { err: false, orgs: [], totalCount: 0 },

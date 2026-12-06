@@ -578,7 +578,7 @@ const ProjectPropertiesModal: React.FC<ProjectPropertiesModalProps> = ({
   const [copied, setCopied] = useState(false);
 
   return (
-    <Modal open={show} closeOnDimmerClick={false} size="fullscreen">
+    <Modal data-testid="project-properties-dialog" open={show} closeOnDimmerClick={false} size="fullscreen">
       <Modal.Header>Edit Project Properties</Modal.Header>
       <Modal.Content scrolling>
         <Form noValidate className="flex flex-col">
@@ -586,6 +586,7 @@ const ProjectPropertiesModal: React.FC<ProjectPropertiesModalProps> = ({
           <CtlTextInput
             control={control}
             name="title"
+            input={{ id: "project-title", "data-testid": "project-title" }}
             label="Project Title"
             placeholder="Enter the project title..."
             rules={required}
@@ -1379,12 +1380,13 @@ const ProjectPropertiesModal: React.FC<ProjectPropertiesModalProps> = ({
         />
       </Modal.Content>
       <Modal.Actions>
-        <Button onClick={() => onClose()}>Cancel</Button>
+        <Button data-testid="project-properties-cancel" onClick={() => onClose()}>Cancel</Button>
         <Button
           icon
           labelPosition="left"
           color="green"
           loading={loading}
+          data-testid="project-properties-save"
           onClick={submitEditInfoForm}
         >
           <Icon name="save" />
