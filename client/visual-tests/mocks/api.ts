@@ -3,6 +3,7 @@ import books from './fixtures/books.json';
 import catalog from './fixtures/catalog.json';
 import filters from './fixtures/filters.json';
 import libregrid from './fixtures/libregrid.json';
+import { mockProjectsApi } from './projects';
 
 /**
  * Fake Conductor API for visual tests. CI has no backend or database, so every
@@ -88,6 +89,8 @@ const ROUTES: Array<[method: string, path: RegExp, handler: Handler]> = [
     },
   ],
   ['GET', /^\/user\/basicinfo$/, () => ({ err: false, user: USER })],
+  ['GET', /^\/user\/ux-acknowledgments$/, () => ({ err: false, acknowledgments: {} })],
+  ['GET', /^\/whats-new\/active$/, () => ({ err: false, entry: null })],
   ['GET', /^\/announcements\/system$/, () => ({ err: false, sysAnnouncement: null })],
   ['GET', /^\/announcements\/all$/, () => ({ err: false, announcements: [] })],
   ['GET', /^\/projects\/recent$/, () => ({ err: false, projects: [] })],
@@ -169,4 +172,5 @@ export async function mockConductorApi(page: Page): Promise<void> {
       json: { err: true, errMsg: `No visual-test mock for ${request.method()} ${path}` },
     });
   });
+  await mockProjectsApi(page);
 }

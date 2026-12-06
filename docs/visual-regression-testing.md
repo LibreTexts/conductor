@@ -10,9 +10,17 @@ Playwright + Percy. Shared helpers live in `client/visual-tests/base.ts` and
 1. Login at `/fallback-auth` (screenshot)
 2. Go to Commons `/`, then for the 1st, 3rd, and 5th books: screenshot catalog,
    open the book, screenshot again
+3. Return Home, open My Projects, then project `W1YJsDeypu?reviewer=true`.
+   Capture the list, detail, Edit Properties, Manage Team, Timeline, Peer Review,
+   and More Tools menu, then return Home.
 
 That is a single browser / single test with multiple Percy snapshots in one build —
-not separate login/books tests.
+not separate login/books/projects tests. Projects lives in its own
+`flows/projects/` module and can also run independently after login.
+
+Projects only opens views and closes dialogs; it never saves, publishes, pins,
+or submits a review. Its API write guard aborts unexpected mutations and fails
+the test. External project tools are not followed.
 
 ## Mocked API (no backend needed)
 
@@ -38,12 +46,15 @@ is needed as a secret for Percy uploads.
 
 ## Isolated specs (opt-in only)
 
-Login-only and books-only specs live under `visual-tests/isolated/` and run only when
+Login-only, books-only, and projects-only specs live under `visual-tests/isolated/` and run only when
 you ask for them:
 
 ```sh
 npm run test:visual:isolated
 npm run test:visual:isolated:headed
+
+# Projects only, with fixed mock data and local screenshots
+VISUAL_USE_REAL_BACKEND=0 VITE_DEV_BASE_URL=http://localhost:5000 npm run test:visual:isolated -- isolated/projects
 ```
 
 ## One-time Percy setup
@@ -134,7 +145,10 @@ the backend or database. A reused frontend must already use the correct API URL;
 restart it if you changed its configuration.
 
 The journey logs in and opens the 1st, 3rd, and 5th Commons books, so your database
-must provide at least five visible catalog books. Screenshots are saved to
+must provide at least five visible catalog books and project `W1YJsDeypu`, with
+permission to view its controls. CI supplies a synthetic project with that ID
+from `mocks/fixtures/project.ts`; it does not read or update your real project.
+Screenshots are saved to
 `client/test-results/visual/` with no Percy upload. Live data can change between
 runs. The external support widget remains blocked in both modes.
 
