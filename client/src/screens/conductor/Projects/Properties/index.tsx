@@ -21,7 +21,7 @@ import {
   sectionForField,
 } from "../../../../components/projects/ProjectProperties/constants";
 import useProjectPropertiesOptions from "../../../../components/projects/ProjectProperties/useProjectPropertiesOptions";
-import PropertiesSectionNav from "../../../../components/projects/ProjectProperties/PropertiesSectionNav";
+import SectionNav from "../../../../components/projects/ProjectView/SectionNav";
 import GeneralSection from "../../../../components/projects/ProjectProperties/GeneralSection";
 import DiscoverySection from "../../../../components/projects/ProjectProperties/DiscoverySection";
 import LinksSection from "../../../../components/projects/ProjectProperties/LinksSection";
@@ -175,11 +175,12 @@ const ProjectProperties = () => {
           onSubmit={handleSubmit(onSubmit, onInvalid)}
           className="grid gap-6 lg:grid-cols-[220px_minmax(0,1fr)]"
         >
-          <PropertiesSectionNav
+          <SectionNav
             sections={
               permissions.isAdmin ? PROPERTIES_SECTIONS : PROPERTIES_SECTIONS.filter((s) => s.id !== "danger")
             }
             invalidSections={invalidSections}
+            ariaLabel="Properties sections"
           />
           <div className="flex min-w-0 max-w-4xl flex-col gap-6">
             <GeneralSection control={control} projectID={projectID} thumbnail={project.thumbnail} />

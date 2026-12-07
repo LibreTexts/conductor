@@ -18,7 +18,6 @@ interface ProjectActionsBarProps {
   isFlagged: boolean;
   isMiniRepo: boolean;
   hasAnalytics: boolean;
-  onManageTeam: () => void;
   onFlag: (mode: "set" | "clear") => void;
 }
 
@@ -42,13 +41,12 @@ const ProjectActionsBar: React.FC<ProjectActionsBarProps> = ({
   isFlagged,
   isMiniRepo,
   hasAnalytics,
-  onManageTeam,
   onFlag,
 }) => {
   const basePath = `/projects/${projectID}`;
   const tools: Tool[] = [
     ...(permissions.isAdmin
-      ? [{ key: "team", label: "Manage Team", icon: <IconUsers size={16} />, onClick: onManageTeam }]
+      ? [{ key: "team", label: "Manage Team", icon: <IconUsers size={16} />, to: `${basePath}/team` }]
       : []),
     ...(hasAnalytics
       ? [{ key: "analytics", label: "Analytics", icon: <IconChartBar size={16} />, to: `${basePath}/analytics` }]
