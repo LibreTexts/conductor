@@ -2,12 +2,14 @@ import { useEffect, useState } from "react";
 import classNames from "classnames";
 import { Select } from "@libretexts/davis-react";
 import { IconAlertCircle } from "@tabler/icons-react";
-import { PropertiesSection, PropertiesSectionID } from "./constants";
-
-interface PropertiesSectionNavProps {
-  sections: PropertiesSection[];
-  invalidSections: Set<PropertiesSectionID>;
+interface SectionNavProps {
+  sections: { id: string; label: string }[];
+  invalidSections?: Set<string>;
+  /** Accessible name of the desktop nav landmark. */
+  ariaLabel: string;
 }
+
+const NO_INVALID = new Set<string>();
 
 /** Scrolls to a section and moves focus to it, so keyboard users land there too. */
 const goToSection = (id: string) => {
@@ -20,10 +22,14 @@ const goToSection = (id: string) => {
 };
 
 /**
- * In-page links to each properties section. A sticky list from `lg` up, and a
- * "Jump to section" select below that.
+ * In-page links to each section of a project page (Properties, Team). A sticky
+ * list from `lg` up, and a "Jump to section" select below that.
  */
-const PropertiesSectionNav = ({ sections, invalidSections }: PropertiesSectionNavProps) => {
+const SectionNav = ({
+  sections,
+  invalidSections = NO_INVALID,
+  ariaLabel,
+}: SectionNavProps) => {
   const [current, setCurrent] = useState<string>(sections[0]?.id ?? "");
 
   useEffect(() => {
@@ -58,7 +64,7 @@ const PropertiesSectionNav = ({ sections, invalidSections }: PropertiesSectionNa
           onChange={(e) => e.target.value && goToSection(e.target.value)}
         />
       </div>
-      <nav aria-label="Properties sections" className="max-lg:hidden">
+      <nav aria-label={ariaLabel} className="max-lg:hidden">
         <ul className="sticky top-6 m-0 flex list-none flex-col gap-0.5 p-0">
           {sections.map((s) => {
             const isCurrent = current === s.id;
@@ -97,4 +103,4 @@ const PropertiesSectionNav = ({ sections, invalidSections }: PropertiesSectionNa
   );
 };
 
-export default PropertiesSectionNav;
+export default SectionNav;

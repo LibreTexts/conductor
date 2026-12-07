@@ -1,10 +1,8 @@
 import "../Projects.css";
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useHistory, useLocation, useParams } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
 import { Alert } from "@libretexts/davis-react";
 import { IconFlag } from "@tabler/icons-react";
-import lazyWithRetry from "../../../utils/lazyWithRetry";
 import { useModals } from "../../../context/ModalContext";
 import { useTypedSelector } from "../../../state/hooks";
 import useDocumentTitle from "../../../hooks/useDocumentTitle";
@@ -14,7 +12,6 @@ import useProjectTasks from "../../../hooks/useProjectTasks";
 import { searchTasks } from "../../../utils/projectTaskHelpers";
 import { sanitizeMarkdown } from "../../../utils/sanitizeMarkdown";
 import { getFlagGroupName } from "../../util/ProjectHelpers";
-import LoadingSpinner from "../../LoadingSpinner";
 import ReaderResourcesManager from "../../ReaderResourcesManager/ReaderResourcesManager";
 import CoauthorToolsRenamedBanner from "../CoauthorToolsRenamedBanner";
 import FlagProjectModal from "../FlagProjectModal";
@@ -34,13 +31,11 @@ import { ProjectNotesCard, ProjectSourceCard, ProjectTeamCard } from "./ProjectD
 import { hasSourceProperties } from "./projectDisplay";
 import { CONTAINER_CLASSES, PAGE_CLASSES } from "./layout";
 
-const ManageTeamModal = lazyWithRetry(() => import("../ManageTeamModal"));
-
 const FLAG_MODAL_ID = "project-flag";
 const PAGE_MODAL_IDS = [...Object.values(TASK_MODAL_IDS), FLAG_MODAL_ID];
 
 /** Dialogs that take a `show` prop and must re-render with fresh project data. */
-type InlineDialog = "team" | "readerResources";
+type InlineDialog = "readerResources";
 
 
 /**
@@ -78,11 +73,10 @@ const ProjectView = () => {
   const { id: projectID } = useParams<{ id: string }>();
   const location = useLocation();
   const history = useHistory();
-  const queryClient = useQueryClient();
   const { openModal, closeModal } = useModals();
   const user = useTypedSelector((state) => state.user);
 
-  const { project, isLoading, isMiniRepo, useProjectQueryKey } = useProject(projectID);
+  const { project, isLoading, isMiniRepo } = useProject(projectID);
   const permissions = useProjectPermissions(project, user);
   const { tasks, allTasks, byID, isLoading: tasksLoading, isFetched: tasksFetched } =
     useProjectTasks(projectID, { enabled: permissions.canViewDetails });
@@ -98,13 +92,6 @@ const ProjectView = () => {
   useDocumentTitle(
     `LibreTexts Conductor | Projects | ${project?.title || "Project View"}`,
     true
-  );
-
-  const refreshProject = useCallback(
-    () => queryClient.invalidateQueries(useProjectQueryKey),
-    // useProjectQueryKey is rebuilt each render; projectID is its only input.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [queryClient, projectID]
   );
 
   const openPageModal = useCallback(
@@ -227,7 +214,6 @@ const ProjectView = () => {
               isFlagged={isFlagged}
               isMiniRepo={isMiniRepo}
               hasAnalytics={!!project.hasTrafficAnalyticsConfigured}
-              onManageTeam={() => setActiveDialog("team")}
               onFlag={openFlag}
             />
           }
@@ -312,14 +298,6 @@ const ProjectView = () => {
         </div>
       </div>
 
-      <Suspense fallback={<LoadingSpinner />}>
-        <ManageTeamModal
-          show={activeDialog === "team"}
-          project={project}
-          onDataChanged={refreshProject}
-          onClose={() => setActiveDialog(null)}
-        />
-      </Suspense>
       <ReaderResourcesManager
         projectID={project.projectID}
         show={activeDialog === "readerResources"}
