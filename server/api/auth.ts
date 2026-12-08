@@ -479,6 +479,14 @@ async function completeLogin(req: Request, res: Response) {
 
     return res.redirect(finalRedirectURL);
   } catch (e) {
+    // E11000: a local user holds this email under a different centralID (create or email sync)
+    if ((e as { code?: unknown })?.code === 11000) {
+      authLog.error({ err: e }, "completeLogin: local user conflicts with LibreOne identity (duplicate key)");
+      return res.status(409).send({
+        err: true,
+        errMsg: conductorErrors.err96,
+      });
+    }
     logger.error({ err: e }, "completeLogin failed");
     return res.status(500).send({
       err: true,
