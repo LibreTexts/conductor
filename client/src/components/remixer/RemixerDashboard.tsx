@@ -1183,12 +1183,16 @@ const RemixerDashboard: React.FC = () => {
     closeAllModals();
 
     const nextOverride = page.formattedPathOverride === true;
+    const nextSkipAutoNumber = page.skipAutoNumber === true;
     const nextFormattedPathPrefix = nextOverride
       ? (page.formattedPathPrefix ?? "")
       : undefined;
+    // A skipped page carries its own user-typed index (blank = no number).
     const nextFormattedPathIndex = nextOverride
       ? (page.formattedPathIndex ?? "")
-      : undefined;
+      : nextSkipAutoNumber
+        ? (page.formattedPathIndex ?? "").trim()
+        : undefined;
     const nextFormattedPath = nextOverride
       ? joinPrefixAndIndex(
           nextFormattedPathPrefix ?? "",
@@ -1219,7 +1223,6 @@ const RemixerDashboard: React.FC = () => {
     );
     const titleChanged = previousTitle !== nextTitle;
     const prevOverride = existingNode.formattedPathOverride === true;
-    const nextSkipAutoNumber = page.skipAutoNumber === true;
     const prevSkipAutoNumber = existingNode.skipAutoNumber === true;
     // Directly reflects user intent (kept, changed, or explicitly cleared) —
     // EditPanel seeds its field from currentPage.overrideUriUiEnding on open,
@@ -1237,7 +1240,11 @@ const RemixerDashboard: React.FC = () => {
           (existingNode.formattedPath ?? "").trim() !==
             (nextFormattedPath ?? "").trim())) ||
       prevOverrideUriUiEnding !== (nextOverrideUriUiEnding ?? "") ||
-      prevSkipAutoNumber !== nextSkipAutoNumber;
+      prevSkipAutoNumber !== nextSkipAutoNumber ||
+      (nextSkipAutoNumber &&
+        !nextOverride &&
+        (existingNode.formattedPathIndex ?? "") !==
+          (nextFormattedPathIndex ?? ""));
 
     // Save with no edits should not mark the node modified or push history.
     if (!titleChanged && !pathChanged) return;

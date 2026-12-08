@@ -124,8 +124,12 @@ const EditPanel: React.FC<EditPanelProps> = (props) => {
       isBookRoot,
     );
     const overridden = page.formattedPathOverride === true;
+    const skipped = page.skipAutoNumber === true;
     const prefix = overridden ? (page.formattedPathPrefix ?? "") : undefined;
-    const index = overridden ? (page.formattedPathIndex ?? "") : undefined;
+    // A skipped page keeps its own user-typed index (blank = no number); the
+    // prefix stays the level default, so only the index is carried.
+    const index =
+      overridden || skipped ? (page.formattedPathIndex ?? "") : undefined;
     const normalizedPage: RemixerSubPage = {
       ...page,
       title,
@@ -216,9 +220,22 @@ const EditPanel: React.FC<EditPanelProps> = (props) => {
               labelClassName="font-bold! text-md!"
               checked={page?.skipAutoNumber ?? false}
               onChange={(checked) =>
-                setPage((prev) =>
-                  prev ? { ...prev, skipAutoNumber: checked === true } : prev,
-                )
+                setPage((prev) => {
+                  if (!prev) return prev;
+                  const enabled = checked === true;
+                  return {
+                    ...prev,
+                    skipAutoNumber: enabled,
+                    // Skip unlocks only the Index field, starting blank (no
+                    // number). Override owns the field when it is also on.
+                    formattedPathIndex:
+                      prev.formattedPathOverride === true
+                        ? prev.formattedPathIndex
+                        : enabled
+                          ? (prev.formattedPathIndex ?? "")
+                          : undefined,
+                  };
+                })
               }
             />
           )}
@@ -253,11 +270,18 @@ const EditPanel: React.FC<EditPanelProps> = (props) => {
                   type="text"
                   name="formattedPathIndex"
                   label="Index"
-                  placeholder="Custom index (e.g. 2.1)"
+                  placeholder={
+                    page?.skipAutoNumber && !page?.formattedPathOverride
+                      ? "Custom index (leave blank for no number)"
+                      : "Custom index (e.g. 2.1)"
+                  }
                   className="flex-1"
-                  disabled={page?.formattedPathOverride !== true}
+                  disabled={
+                    page?.formattedPathOverride !== true &&
+                    page?.skipAutoNumber !== true
+                  }
                   value={
-                    page?.formattedPathOverride
+                    page?.formattedPathOverride || page?.skipAutoNumber
                       ? (page?.formattedPathIndex ?? "")
                       : (formattedPathPartsDefault?.index ?? "")
                   }
