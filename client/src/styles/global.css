@@ -1446,3 +1446,11 @@ code {
 .kb-content a {
   text-decoration: underline;
 }
+
+/* Semantic UI's normalize sets `display: block` on these elements outside any
+ * layer, which beats every layered Tailwind display utility (`flex`, `grid`,
+ * `sm:hidden`...). Hand display back to the layers. `html` outranks Semantic's
+ * bare element selector, since Semantic loads after this file. */
+html :is(article, aside, footer, header, nav, section) {
+  display: revert-layer;
+}
