@@ -212,7 +212,8 @@ const ProjectProperties = () => {
         </form>
       </div>
 
-      <div className="sticky bottom-0 z-10 -mx-4 mt-6 border-t border-neutral-200 bg-surface px-4 py-3 sm:-mx-8 sm:px-8">
+      {/* -mb-24 cancels PAGE_CLASSES pb-16 + <main> pb-8 so the bar ends flush on the footer. */}
+      <div className="sticky bottom-0 z-10 -mx-4 mt-6 -mb-24 border-t border-neutral-200 bg-surface px-4 py-3 sm:-mx-8 sm:px-8">
         <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
           <Text size="sm" color="muted" role="status" className="mr-auto">
             {isDirty ? "You have unsaved changes." : ""}
