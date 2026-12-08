@@ -1151,10 +1151,6 @@ body {
     margin-right: auto;
 }
 
-.flex {
-    display: flex;
-}
-
 .flex-row-div {
     display: flex;
     flex-direction: row;

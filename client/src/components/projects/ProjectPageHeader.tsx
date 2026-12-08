@@ -36,7 +36,7 @@ const ProjectPageHeader: React.FC<ProjectPageHeaderProps> = ({
 
   return (
     <header className="flex flex-col gap-4">
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-2 mb-2">
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
             <Heading level={1} className="m-0!">
