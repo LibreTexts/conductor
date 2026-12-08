@@ -202,11 +202,16 @@ const EditPanel: React.FC<EditPanelProps> = (props) => {
                         formattedPathPartsDefault?.prefix ??
                         "")
                       : undefined,
+                    // Turning the override off while Skip is on hands the
+                    // Index field back to Skip — keep the typed index rather
+                    // than silently publishing the page unnumbered.
                     formattedPathIndex: enabled
                       ? (prev.formattedPathIndex ??
                         formattedPathPartsDefault?.index ??
                         "")
-                      : undefined,
+                      : prev.skipAutoNumber === true
+                        ? (prev.formattedPathIndex ?? "")
+                        : undefined,
                   };
                 })
               }
