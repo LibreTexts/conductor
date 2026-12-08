@@ -17,6 +17,11 @@ export interface RemixerSubPageState {
   formattedPath?: string;
   formattedPathOverride?: boolean;
   skipAutoNumber?: boolean;
+  /**
+   * User-typed index. Persisted for "Skip Auto Number" pages, whose number is
+   * the level's default prefix plus this index (blank = no number).
+   */
+  formattedPathIndex?: string;
   isDeleted?: boolean;
   isImported?: boolean;
   isRenamed?: boolean;
@@ -79,6 +84,7 @@ const RemixerSubPageStateSchema = new Schema<RemixerSubPageState>(
     formattedPath: { type: String },
     formattedPathOverride: { type: Boolean },
     skipAutoNumber: { type: Boolean },
+    formattedPathIndex: { type: String },
     isDeleted: { type: Boolean },
     isImported: { type: Boolean },
     isRenamed: { type: Boolean },

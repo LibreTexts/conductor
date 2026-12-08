@@ -786,6 +786,8 @@ const getDisplayTitle = (
   inMatterBranch: boolean,
   inDeletedBranch: boolean,
   autoNumbering: boolean,
+  /** Under a "Skip Auto Number" ancestor (with no nearer custom-prefix ancestor). */
+  inSkippedBranch: boolean = false,
 ): string => {
   const rawTitle = page.title || page["@title"] || "Untitled";
   if (page.parentID === "-1") {
@@ -802,6 +804,22 @@ const getDisplayTitle = (
   const numberPath = page.pathNumber ?? [];
   if (numberPath.length === 0)
     return appendSiblingTitleSuffix(cleanTitle, page);
+
+  // "Skip Auto Number" pages are out of the visible sequence (mirrors the
+  // client's getRemixerDisplayTitle; a page's own override wins over both):
+  //  - descendants of a skipped page publish with no number;
+  //  - the skipped page itself shows only its user-typed index, which the
+  //    client's buildBookPaths folds into formattedPath. A blank index means no
+  //    number — checked here directly so a draft saved before the index existed
+  //    (whose formattedPath still holds the internal slot) can't leak it.
+  if (page.formattedPathOverride !== true) {
+    if (inSkippedBranch) return appendSiblingTitleSuffix(cleanTitle, page);
+    if (
+      page.skipAutoNumber === true &&
+      !(page.formattedPathIndex ?? "").trim()
+    )
+      return appendSiblingTitleSuffix(cleanTitle, page);
+  }
 
   // formattedPath is pre-computed by buildBookPaths (already handles formattedPathOverride)
   const formattedPath = page.formattedPath?.trim() ?? "";
@@ -2067,6 +2085,12 @@ const toFinalBookEntry = (
       typeof plain.skipAutoNumber === "boolean"
         ? plain.skipAutoNumber
         : undefined,
+    // A skipped page's own index; the client rebuilds its formattedPath from it.
+    formattedPathIndex:
+      plain.skipAutoNumber === true &&
+      typeof plain.formattedPathIndex === "string"
+        ? plain.formattedPathIndex
+        : undefined,
     isDeleted: false,
     isImported: false,
     isRenamed: false,
@@ -2272,6 +2296,8 @@ const runRemixerJob = async ({
       page: RemixerSubPageState;
       inMatterBranch: boolean;
       inDeletedBranch: boolean;
+      /** Under a "Skip Auto Number" ancestor; see getDisplayTitle. */
+      inSkippedBranch: boolean;
       /** BFS level; parents are always on an earlier one. Infinity for nodes not reached from a root. */
       depth: number;
       /** Why this entry was last deferred; read by the deadlock breaker below. */
@@ -2282,27 +2308,38 @@ const runRemixerJob = async ({
       id: string;
       inMatterBranch: boolean;
       inDeletedBranch: boolean;
+      inSkippedBranch: boolean;
       depth: number;
     }> = roots.map((id) => ({
       id,
       inMatterBranch: false,
       inDeletedBranch: false,
+      inSkippedBranch: false,
       depth: 0,
     }));
     const visited = new Set<string>();
 
     while (queue.length > 0) {
-      const { id, inMatterBranch, inDeletedBranch, depth } = queue.shift()!;
+      const { id, inMatterBranch, inDeletedBranch, inSkippedBranch, depth } =
+        queue.shift()!;
       if (visited.has(id)) continue;
       visited.add(id);
       const node = byId.get(id);
       if (!node) continue;
       const nodeMatter = inMatterBranch || isMatterNode(node, coverId);
       const nodeDeleted = inDeletedBranch || node.deletedItem === true;
+      // The nearest ancestor that decides numbering wins: a custom prefix
+      // (inherited by its subtree) clears the skip, a skip page sets it.
+      // Mirrors the client's isUnderSkippedAutoNumberAncestor.
+      const childrenSkipped =
+        node.formattedPathOverride === true
+          ? false
+          : node.skipAutoNumber === true || inSkippedBranch;
       ordered.push({
         page: node,
         inMatterBranch: nodeMatter,
         inDeletedBranch: nodeDeleted,
+        inSkippedBranch,
         depth,
       });
       (childrenOf.get(id) ?? []).forEach((childId) =>
@@ -2310,6 +2347,7 @@ const runRemixerJob = async ({
           id: childId,
           inMatterBranch: nodeMatter,
           inDeletedBranch: nodeDeleted,
+          inSkippedBranch: childrenSkipped,
           depth: depth + 1,
         }),
       );
@@ -2321,6 +2359,7 @@ const runRemixerJob = async ({
           page: p,
           inMatterBranch: false,
           inDeletedBranch: false,
+          inSkippedBranch: false,
           depth: Infinity,
         });
     });
@@ -2402,12 +2441,13 @@ const runRemixerJob = async ({
       entry: OrderedEntry,
     ): Promise<"success" | "conflict"> => {
       stopIfShuttingDown();
-      const { page, inMatterBranch, inDeletedBranch } = entry;
+      const { page, inMatterBranch, inDeletedBranch, inSkippedBranch } = entry;
       const title = getDisplayTitle(
         page,
         inMatterBranch,
         inDeletedBranch,
         autoNumbering,
+        inSkippedBranch,
       );
       const status = getPageStatus(page);
       const shouldSkip = shouldSkipPage(page, status);
@@ -2794,6 +2834,7 @@ const runRemixerJob = async ({
                   entry.inMatterBranch,
                   entry.inDeletedBranch,
                   autoNumbering,
+                  entry.inSkippedBranch,
                 ),
               )
               .join(", ");
@@ -2818,6 +2859,7 @@ const runRemixerJob = async ({
           relocatable.inMatterBranch,
           relocatable.inDeletedBranch,
           autoNumbering,
+          relocatable.inSkippedBranch,
         );
         logJob(
           `${victimTitle} - detected a title/URL swap deadlock among ${stillStuck.length} page(s); temporarily relocating to break the cycle.`,
@@ -2841,6 +2883,7 @@ const runRemixerJob = async ({
             entry.inMatterBranch,
             entry.inDeletedBranch,
             autoNumbering,
+            entry.inSkippedBranch,
           ),
         )
         .join(", ");
@@ -3228,6 +3271,9 @@ const pickSavedPageConfigs = (
   // sequence without also carrying custom prefix/index text.
   if (saved.skipAutoNumber === true) {
     configs.skipAutoNumber = true;
+    if (typeof plain.formattedPathIndex === "string") {
+      configs.formattedPathIndex = plain.formattedPathIndex;
+    }
   }
 
   return configs;
