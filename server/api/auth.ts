@@ -353,6 +353,11 @@ async function completeLogin(req: Request, res: Response) {
 
     const validUUID = (await z.string().uuid().safeParseAsync(authSub)).success;
 
+    logger.debug({ profileData }, "Profile data from central IdP");
+    logger.debug({ centralAttr }, "Central attributes from profile data");
+    logger.debug({ authSub, validUUID }, "Parsed centralID and UUID validity");
+    logger.debug({ targetOrg }, "Target organization from state or environment");
+
     let authUser = null;
 
     // Check if user exists locally and sync
@@ -378,6 +383,7 @@ async function completeLogin(req: Request, res: Response) {
         }
       }
       if (doSync) {
+        logger.debug({ authUser }, "Syncing updated user attributes to local database");
         await authUser.save();
         // Keep the search index fresh after an IdP-driven name/avatar/email change.
         // Fire-and-forget: never block or fail login on a search hiccup.
@@ -409,6 +415,7 @@ async function completeLogin(req: Request, res: Response) {
           }),
         },
       });
+      logger.debug({ newUser }, "Creating new user in local database");
       await newUser.save();
       authUser = newUser;
       // Index the newly provisioned user. Fire-and-forget: never block login.
@@ -422,11 +429,13 @@ async function completeLogin(req: Request, res: Response) {
       if (foundRole) {
         isNewMember = false;
       }
+      logger.debug({ isNewMember }, "Determined if user is a new member for the target organization");
     }
     if (isNewMember) {
       const userRoles = authUser.roles || [];
       userRoles.push({ org: targetOrg, role: "member" });
       authUser.roles = userRoles;
+      logger.debug({ authUser }, "Adding new member role to user for target organization");
       await authUser.save();
     }
 
