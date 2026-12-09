@@ -101,6 +101,16 @@ describe("planFeedActions", () => {
     assert.deepEqual(plan.booksToRescan, ["dev-9213"]);
   });
 
+  it("restores tracked pages whose last event is a restore", () => {
+    const plan = planFeedActions(
+      "dev",
+      [ev("page:restore", 1, 1), ev("page:restore", 2, 2), ev("page:delete", 2, 3), ev("page:restore", 99, 4)],
+      tracked([["dev-1", { deleted: true }], ["dev-2", { deleted: true }]]),
+    );
+    assert.deepEqual(plan.restorations, ["dev-1"]);
+    assert.deepEqual(plan.deletions, []);
+  });
+
   it("updates paths on moves and titles on renames", () => {
     const plan = planFeedActions(
       "dev",

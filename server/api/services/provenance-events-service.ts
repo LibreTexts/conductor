@@ -15,6 +15,7 @@ import {
 import { createThrottle } from "./library-sync-service.js";
 import {
   deletePageWithNotice,
+  markPagesRestored,
   rebuildSummaryIfScanned,
   recordSourceChange,
 } from "./page-provenance-service.js";
@@ -229,6 +230,7 @@ export const applyLibraryFeed = async (
       // marked deleted, so their books must be rebuilt now.
       for (const bookID of deletedFrom) await rebuildSummaryIfScanned(bookID);
     }
+    await markPagesRestored(plan.restorations);
     for (const change of plan.sourceRevisions) {
       await recordSourceChange({
         sourceId: change.nodeID,

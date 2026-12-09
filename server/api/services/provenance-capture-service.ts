@@ -11,6 +11,7 @@ import type { ReuseEdgeOrigin } from "../../models/pagereuseedge.js";
 import PageNode, { type PageNodeKind } from "../../models/pagenode.js";
 import {
   deletePageWithNotice,
+  markPagesRestored,
   rebuildBookSummary,
   rebuildSummaryIfScanned,
   refreshChainRoot,
@@ -284,6 +285,7 @@ export const syncBookStructure = async ({
       });
     }
     await upsertPageNodes(nodes);
+    await markPagesRestored(nodes.map((n) => pageNodeId(lib, n.pageID)));
 
     let broken = 0;
     // Books other than this one that lost a page (it had moved there).

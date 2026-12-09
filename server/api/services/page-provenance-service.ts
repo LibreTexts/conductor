@@ -601,6 +601,32 @@ export const markSourceBroken = async (
   return res.modifiedCount;
 };
 
+/**
+ * Pages that exist again (restored, or seen in a book's tree): clears
+ * `deletedAt` and turns the links {@link markSourceBroken} broke back to
+ * `active`. Only a deletion breaks a link, so a page that exists has none.
+ *
+ * shortcut: the pages' own outgoing links that the deletion removed come back
+ * only if a scan finds them again; Remixer-recorded forks stay removed.
+ *
+ * @returns Links restored.
+ */
+export const markPagesRestored = async (nodeIds: string[]): Promise<number> => {
+  let restored = 0;
+  for (const ids of chunk(nodeIds, IN_QUERY_CHUNK)) {
+    await PageNode.updateMany(
+      { nodeID: { $in: ids }, deletedAt: { $ne: null } },
+      { $set: { deletedAt: null } },
+    );
+    const filter = { source: { $in: ids }, status: "broken" as const };
+    const books = await PageReuseEdge.distinct("targetBook", filter);
+    const res = await PageReuseEdge.updateMany(filter, { $set: { status: "active" } });
+    if (res.modifiedCount > 0) await refreshBookAttention(books);
+    restored += res.modifiedCount;
+  }
+  return restored;
+};
+
 // ── Graph walks ──────────────────────────────────────────────────────────────
 
 const GRAPH_EDGE_PROJECTION = {

@@ -117,6 +117,15 @@ describe("counts kept on book summaries", () => {
     assert.deepEqual(chem?.downstream, []);
   });
 
+  it("turn broken links live again when the deleted page is restored", async () => {
+    await provenance.markPageDeleted("chem-11");
+    assert.equal(await provenance.markPagesRestored(["chem-11"]), 1);
+
+    assert.equal((await PageNode.findOne({ nodeID: "chem-11" }).lean())?.deletedAt, null);
+    assert.equal((await PageReuseEdge.findOne({ target: "bio-21" }).lean())?.status, "active");
+    assert.deepEqual((await summary("bio-2"))?.attention, { sourceChanged: 0, broken: 0 });
+  });
+
   it("leave the own book's rebuild to the caller when asked, and say which book it was", async () => {
     const result = await provenance.deletePageWithNotice("chem-11", new Date(), { rebuildOwnBook: false });
     assert.equal(result.bookID, "chem-1");

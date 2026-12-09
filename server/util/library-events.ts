@@ -128,6 +128,8 @@ export type FeedPlan = {
   sourceRevisions: { nodeID: string; fromRev: number; toRev: number; changedAt: Date }[];
   /** Tracked pages that are gone. */
   deletions: string[];
+  /** Tracked pages that came back: their broken links are live again. */
+  restorations: string[];
   /** Tracked pages' new titles and paths. */
   updates: { nodeID: string; title?: string; path?: string }[];
   /** Books to re-read: a tracked page in them changed, moved, came back or was added. */
@@ -160,6 +162,7 @@ export const planFeedActions = (
   const nodeOf = (pageID: number) => `${lib}-${pageID}`;
 
   const deleted = new Set<string>();
+  const restored = new Set<string>();
   const books = new Set<string>();
   const updates = new Map<string, { title?: string; path?: string }>();
   const revisions = new Map<string, { fromRev: number; toRev: number; changedAt: Date }>();
@@ -190,10 +193,14 @@ export const planFeedActions = (
       }
       case "page:delete":
         if (page && !page.deleted) deleted.add(nodeID);
+        restored.delete(nodeID);
         break;
       case "page:restore":
         deleted.delete(nodeID);
-        if (page) queue(page.bookID);
+        if (page) {
+          restored.add(nodeID);
+          queue(page.bookID);
+        }
         break;
       case "page:move":
         if (!page) break;
@@ -223,6 +230,7 @@ export const planFeedActions = (
       .filter(([nodeID]) => !deleted.has(nodeID))
       .map(([nodeID, r]) => ({ nodeID, ...r })),
     deletions: [...deleted],
+    restorations: [...restored],
     updates: [...updates.entries()]
       .filter(([nodeID]) => !deleted.has(nodeID))
       .map(([nodeID, u]) => ({ nodeID, ...u })),

@@ -30,6 +30,7 @@ import {
   fillEdgeSourceBooks,
   findNeighborBooks,
   deletePageWithNotice,
+  markPagesRestored,
   recordSourceChange,
   rebuildBookSummary,
   reconcileTargetEdgesBulk,
@@ -673,6 +674,8 @@ const scanBook = async (
   // Sources outside this book get a bare node so graph walks can reach them.
   for (const id of ids) sourceShells.delete(id);
   await upsertPageNodes([...nodes, ...sourceShells.values()]);
+  // Every page in the tree exists, so links a past deletion broke are live again.
+  await markPagesRestored(ids);
   stats.edgesWritten += await upsertReuseEdges(edges);
   stats.edgesRemoved += await reconcileTargetEdgesBulk(reconcile);
   const missingChecked = await reconcileMissingPages(ctx, bookID, ids, stats);
