@@ -76,7 +76,7 @@ const ProjectActionsBar: React.FC<ProjectActionsBarProps> = ({
             to={`${basePath}/properties`}
             variant="primary"
             icon={<IconPencil size={16} />}
-            className="max-sm:h-11! max-sm:flex-1"
+            className="max-sm:flex-1"
           >
             Edit Properties
           </Button>
