@@ -498,6 +498,7 @@ const scanPage = async (
       simBands: fingerprint.simBands,
       wordCount: fingerprint.wordCount,
       revision: page.revision,
+      scannedRevision: page.revision,
       scannedAt: new Date(),
       // A page with its own content is its own origin; reuse pages get their
       // root in the resolving phase, once their sources are known.
@@ -577,8 +578,8 @@ const scanBook = async (
   const ids = pages.map((p) => pageNodeId(ctx.lib, p.pageID));
   const stored = await PageNode.find(
     { nodeID: { $in: ids } },
-    { _id: 0, nodeID: 1, revision: 1, kind: 1, scannedAt: 1 },
-  ).lean<{ nodeID: string; revision?: number; kind?: PageNodeKind; scannedAt?: Date }[]>();
+    { _id: 0, nodeID: 1, revision: 1, scannedRevision: 1, kind: 1, scannedAt: 1 },
+  ).lean<{ nodeID: string; revision?: number; scannedRevision?: number; kind?: PageNodeKind; scannedAt?: Date }[]>();
   const storedById = new Map(stored.map((n) => [n.nodeID, n]));
 
   const baseFor = (page: TreePageInfo): PageNodeUpsert => ({
@@ -615,7 +616,9 @@ const scanBook = async (
       prev?.scannedAt &&
       prev.kind !== "unknown" &&
       page.revision !== undefined &&
-      prev.revision === page.revision;
+      // The source check and Remixer capture also move `revision` without
+      // reading content; only the revision the scan last read means unchanged.
+      (prev.scannedRevision ?? prev.revision) === page.revision;
     if (unchanged) {
       nodes.push(baseFor(page));
       stats.skipped += 1;

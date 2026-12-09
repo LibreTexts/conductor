@@ -49,8 +49,10 @@ export interface PageNodeInterface {
   /** 64-bit SimHash as four index-tagged 16-bit bands; see content-fingerprint. */
   simBands?: number[] | null;
   wordCount?: number;
-  /** MindTouch revision number at the last scan. */
+  /** Latest MindTouch revision seen (scan, source check or Remixer capture). */
   revision?: number;
+  /** Revision whose content the scan last read; others only see `revision`. */
+  scannedRevision?: number;
   modifiedAt?: Date;
   scannedAt?: Date;
   deletedAt?: Date | null;
@@ -81,6 +83,7 @@ const PageNodeSchema = new Schema<PageNodeInterface>(
     simBands: { type: [Number], default: undefined },
     wordCount: { type: Number },
     revision: { type: Number },
+    scannedRevision: { type: Number },
     modifiedAt: { type: Date },
     scannedAt: { type: Date },
     deletedAt: { type: Date, default: null },
