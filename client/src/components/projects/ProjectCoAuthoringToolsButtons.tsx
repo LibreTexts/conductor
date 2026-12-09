@@ -1,8 +1,10 @@
 import { Badge, Text } from "@libretexts/davis-react";
 import {
   IconAccessible,
+  IconArrowsJoin,
   IconArrowsShuffle,
   IconBooks,
+  IconLockAccess,
   IconQuote,
   IconStack2,
   IconTag,
@@ -53,7 +55,7 @@ const ProjectCoAuthoringToolsButtons: React.FC<ProjectCoAuthoringToolsButtonsPro
   if (!hasCoAuthoringTools(props) || !libreCoverID || !libreLibrary) return null;
 
   return (
-    <SectionCard title="Co-Authoring Tools" className={className} bodyClassName="p-4">
+    <SectionCard title="Co-Authoring & Curation Tools" className={className} bodyClassName="p-4">
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         <ProjectToolTile
           icon={<IconArrowsShuffle size={18} />}
@@ -83,10 +85,16 @@ const ProjectCoAuthoringToolsButtons: React.FC<ProjectCoAuthoringToolsButtonsPro
           href={`/projects/${projectID}/accessibility-remediation`}
         />
         <ProjectToolTile
-          icon={<IconTag size={18} />}
-          label="Metadata Editor"
+          icon={<IconLockAccess size={18} />}
+          label="Attribution Manager"
           external
-          href={`/projects/${projectID}/metadata-editor`}
+          href={`/projects/${projectID}/authorship`}
+        />
+        <ProjectToolTile
+          icon={<IconArrowsJoin size={18} />}
+          label="Content Sources"
+          external
+          href={`/projects/${projectID}/content-sources`}
         />
         <ProjectToolTile
           icon={<IconVocabulary size={18} />}
@@ -100,10 +108,16 @@ const ProjectCoAuthoringToolsButtons: React.FC<ProjectCoAuthoringToolsButtonsPro
           external
           href={`/projects/${projectID}/restacker`}
         />
+        <ProjectToolTile
+          icon={<IconTag size={18} />}
+          label="Metadata Editor"
+          external
+          href={`/projects/${projectID}/metadata-editor`}
+        />
         {hasCommonsBook && (
           <ProjectToolTile
             icon={<IconBooks size={18} />}
-            label="Manage Reader Resources"
+            label="Reader Resources"
             onClick={handleOpenReaderResourcesModal}
           />
         )}
