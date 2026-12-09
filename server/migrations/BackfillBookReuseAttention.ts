@@ -3,6 +3,8 @@ import mongoose from "mongoose";
 import BookReuseSummary from "../models/bookreusesummary.js";
 import { refreshBookAttention } from "../api/services/page-provenance-service.js";
 import { mapWithConcurrency } from "../util/concurrency.js";
+import dotenv from "dotenv";
+dotenv.config();
 
 /** Books per progress line. */
 const BATCH = 200;
@@ -55,6 +57,6 @@ export async function runMigration() {
 }
 
 // Uncomment to run standalone (from server/): npx tsx migrations/BackfillBookReuseAttention.ts
-// runMigration()
-//    .then(() => process.exit(0))
-//    .catch(() => process.exit(1));
+runMigration()
+    .then(() => process.exit(0))
+    .catch(() => process.exit(1));
