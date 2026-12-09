@@ -19,6 +19,7 @@ let SourceChangeEvent: typeof import("../../models/sourcechangeevent.js").defaul
 let ProvenanceNotificationLog: typeof import("../../models/provenancenotificationlog.js").default;
 let User: typeof import("../../models/user.js").default;
 let Project: typeof import("../../models/project.js").default;
+let Organization: typeof import("../../models/organization.js").default;
 let mailAPI: { sendSourceChangeDigest: (to: unknown, ...rest: unknown[]) => Promise<unknown> };
 let runSourceChangeNotifications: typeof import("./provenance-notify-service.js").runSourceChangeNotifications;
 let originalSend: (to: unknown, ...rest: unknown[]) => Promise<unknown>;
@@ -57,7 +58,7 @@ const addEvent = (sourcePage: string, changedAt: Date, bookID = "bio-2") =>
 
 /** Another lead, leading a project on `bio-${coverID}`. */
 const addLead = async (n: number, coverID: string) => {
-  await User.collection.insertOne({ uuid: `lead-${n}`, email: `lead${n}@example.org`, firstName: "Lee" });
+  await User.collection.insertOne({ uuid: `lead-${n}`, centralID: `central-${n}`, email: `lead${n}@example.org`, firstName: "Lee" });
   await Project.collection.insertOne({
     projectID: `P${n}`,
     title: `Book ${n}`,
@@ -85,6 +86,7 @@ before(async () => {
   ProvenanceNotificationLog = (await import("../../models/provenancenotificationlog.js")).default;
   User = (await import("../../models/user.js")).default;
   Project = (await import("../../models/project.js")).default;
+  Organization = (await import("../../models/organization.js")).default;
   mailAPI = (await import("../mail.js")).default as unknown as typeof mailAPI;
   originalSend = mailAPI.sendSourceChangeDigest;
   ({ runSourceChangeNotifications } = await import("./provenance-notify-service.js"));
@@ -103,6 +105,7 @@ beforeEach(async () => {
     ProvenanceNotificationLog.deleteMany({}),
     User.collection.deleteMany({}),
     Project.collection.deleteMany({}),
+    Organization.collection.deleteMany({}),
   ]);
   // Raw inserts: only the fields the notify job reads.
   await User.collection.insertOne({ uuid: "lead-1", email: "lead@example.org", firstName: "Lee" });
@@ -120,6 +123,27 @@ afterEach(() => {
 });
 
 describe("source-change notifications", () => {
+  it("link each project on its own org's Conductor instance", async () => {
+    await Organization.collection.insertOne({ orgID: "campus", domain: "https://campus.example.edu/" });
+    await addLead(2, "20");
+    await Project.collection.updateOne({ projectID: "P2" }, { $set: { orgID: "campus" } });
+    await addLead(3, "30");
+    await Project.collection.updateOne({ projectID: "P3" }, { $set: { orgID: "libretexts" } });
+    await addEvent("chem-11", new Date("2026-11-01"));
+    await SourceChangeEvent.updateOne(
+      {},
+      { $push: { affected: { $each: [20, 30].map((c) => ({ bookID: `bio-${c}`, pages: 1, minHops: 1 })) } } },
+    );
+
+    const outcome = await runSourceChangeNotifications({ dryRun: true });
+    const urls = new Map(
+      outcome.preview!.flatMap((d) => d.sections.map((s) => [s.projectID, s.url] as const)),
+    );
+    assert.equal(urls.get("P1"), "https://commons.libretexts.org/projects/P1");
+    assert.equal(urls.get("P2"), "https://campus.example.edu/projects/P2");
+    assert.equal(urls.get("P3"), "https://commons.libretexts.org/projects/P3");
+  });
+
   it("send a digest and complete the event", async () => {
     sendWorks();
     await addEvent("chem-11", new Date("2026-11-01"));
