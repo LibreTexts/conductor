@@ -3,6 +3,7 @@ import { Types } from "mongoose";
 import { childLogger } from "../../logger.js";
 import mailAPI from "../mail.js";
 import Project from "../../models/project.js";
+import Organization from "../../models/organization.js";
 import User from "../../models/user.js";
 import PageNode from "../../models/pagenode.js";
 import SourceChangeEvent, {
@@ -98,6 +99,7 @@ type ProjectRow = {
   leads?: string[];
   libreLibrary?: string;
   libreCoverID?: string;
+  orgID?: string;
 };
 type UserRow = { uuid: string; email?: string; firstName?: string };
 
@@ -112,7 +114,8 @@ export type PreparedDigest = {
   email: string;
   name: string;
   eventIDs: string[];
-  sections: DigestEmailSection[];
+  /** `url` links the project on its org's Conductor instance. */
+  sections: (DigestEmailSection & { url: string })[];
 };
 
 export type NotifyOutcome = {
@@ -137,11 +140,18 @@ const chunk = <T>(items: T[], size: number): T[][] => {
   return out;
 };
 
-/** Projects linked to each affected book; every one is emailed (there is no opting out). */
+const COMMONS_URL = "https://commons.libretexts.org";
+
+/**
+ * Projects linked to each affected book; every one is emailed (there is no opting out).
+ * Also each project's link: on its own org's Conductor instance, or Commons for LibreTexts.
+ */
 const loadProjectsByBook = async (
   bookIDs: string[],
-): Promise<Map<string, DigestProject[]>> => {
+): Promise<{ byBook: Map<string, DigestProject[]>; urls: Map<string, string> }> => {
   const byBook = new Map<string, DigestProject[]>();
+  const urls = new Map<string, string>();
+  const rows: ProjectRow[] = [];
   const keys = bookIDs
     .map((bookID) => {
       const [lib, coverID] = getLibraryAndPageFromBookID(bookID) as [string?, string?];
@@ -150,19 +160,36 @@ const loadProjectsByBook = async (
     .filter((key): key is { libreLibrary: string; libreCoverID: string } => key !== null);
 
   for (const batch of chunk(keys, OR_QUERY_CHUNK)) {
-    const rows = await Project.find(
-      { $or: batch },
-      { _id: 0, projectID: 1, title: 1, leads: 1, libreLibrary: 1, libreCoverID: 1 },
-    ).lean<ProjectRow[]>();
-    for (const row of rows) {
-      if (!row.leads?.length) continue;
-      const bookID = `${row.libreLibrary}-${row.libreCoverID}`;
-      const list = byBook.get(bookID) ?? [];
-      list.push({ projectID: row.projectID, title: row.title, leads: row.leads });
-      byBook.set(bookID, list);
-    }
+    rows.push(
+      ...(await Project.find(
+        { $or: batch },
+        { _id: 0, projectID: 1, title: 1, leads: 1, libreLibrary: 1, libreCoverID: 1, orgID: 1 },
+      ).lean<ProjectRow[]>()),
+    );
   }
-  return byBook;
+
+  const campusOrgIDs = [
+    ...new Set(rows.map((r) => r.orgID).filter((id): id is string => !!id && id !== "libretexts")),
+  ];
+  const domains = new Map<string, string>();
+  if (campusOrgIDs.length > 0) {
+    const orgs = await Organization.find(
+      { orgID: { $in: campusOrgIDs } },
+      { _id: 0, orgID: 1, domain: 1 },
+    ).lean<{ orgID: string; domain?: string }[]>();
+    for (const org of orgs) if (org.domain) domains.set(org.orgID, org.domain.replace(/\/+$/, ""));
+  }
+
+  for (const row of rows) {
+    if (!row.leads?.length) continue;
+    const bookID = `${row.libreLibrary}-${row.libreCoverID}`;
+    const list = byBook.get(bookID) ?? [];
+    list.push({ projectID: row.projectID, title: row.title, leads: row.leads });
+    byBook.set(bookID, list);
+    // An org without a domain falls back to Commons rather than a broken link.
+    urls.set(row.projectID, `${domains.get(row.orgID ?? "") ?? COMMONS_URL}/projects/${row.projectID}`);
+  }
+  return { byBook, urls };
 };
 
 /** Titles and links for every page the digests name. */
@@ -346,7 +373,7 @@ const notify = async (dryRun: boolean, maxEvents: number): Promise<NotifyOutcome
 
   const events = rows.map(toDigestEvent);
   const bookIDs = [...new Set(events.flatMap((e) => e.affected.map((b) => b.bookID)))];
-  const projectsByBook = await loadProjectsByBook(bookIDs);
+  const { byBook: projectsByBook, urls: projectURLs } = await loadProjectsByBook(bookIDs);
   const allDigests = buildLeadDigests(events, projectsByBook);
 
   const leadIDs = allDigests.map((d) => d.recipient);
@@ -402,7 +429,10 @@ const notify = async (dryRun: boolean, maxEvents: number): Promise<NotifyOutcome
       email: user.email as string,
       name: user.firstName ?? "",
       eventIDs: digest.eventIDs,
-      sections: describeDigest(digest, resolve),
+      sections: describeDigest(digest, resolve).map((section) => ({
+        ...section,
+        url: projectURLs.get(section.projectID) ?? `${COMMONS_URL}/projects/${section.projectID}`,
+      })),
     };
   };
 
