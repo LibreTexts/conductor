@@ -13,7 +13,6 @@ import { searchTasks } from "../../../utils/projectTaskHelpers";
 import { sanitizeMarkdown } from "../../../utils/sanitizeMarkdown";
 import { getFlagGroupName } from "../../util/ProjectHelpers";
 import ReaderResourcesManager from "../../ReaderResourcesManager/ReaderResourcesManager";
-import CoauthorToolsRenamedBanner from "../CoauthorToolsRenamedBanner";
 import FlagProjectModal from "../FlagProjectModal";
 import ProjectPageHeader from "../ProjectPageHeader";
 import ProjectLinkButtons from "../ProjectLinkButtons";
@@ -255,7 +254,6 @@ const ProjectView = () => {
         </div>
 
         <div className="flex flex-col gap-4 empty:hidden">
-          <CoauthorToolsRenamedBanner />
           {showProjectCreated && (
             <Alert variant="success" message="Project successfully created." />
           )}
