@@ -463,6 +463,11 @@ const ProjectSchema = new Schema<ProjectInterface>(
       },
     },
     /**
+     * Email the leads when a page the project's book reuses changes. Unset
+     * means on; only `false` opts out.
+     */
+    notifySourceChanges: Boolean,
+    /**
      * Author _id applied as primary author by default to new Project Files.
      */
     defaultPrimaryAuthorID: {
