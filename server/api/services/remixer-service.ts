@@ -687,62 +687,102 @@ const siblingOrderKey = (
 const compareSiblingOrderKeys = (a: string, b: string): number =>
   a.localeCompare(b, undefined, { numeric: true });
 
+type SiblingComparator = (
+  a: RemixerSubPageState,
+  b: RemixerSubPageState,
+) => number;
+
 /**
- * Places a newly created/imported page right after its nearest preceding
- * sibling (by {@link siblingOrderKey}) using the MindTouch page-order API.
- * Non-fatal: logs a warning if the call fails so the rest of the job continues.
+ * Sibling order for one parent's children, matching what the remixer tree
+ * shows (client `BookContent/Dashboard.tsx` `childrenByParent`): the draft's
+ * array order, with Back Matter always last.
  *
- * Pass `group` (the page's parent and its child list) when the caller already
- * has it indexed; otherwise both are found by scanning `pages`, which is
- * O(N) per call and adds up on big books.
+ * `pathNumber` is not usable as the order here: a "Skip Auto Number" page keeps
+ * its slot among *all* siblings while the pages after it are numbered among the
+ * *visible* ones, so slots tie or even invert (e.g. with `continue` numbering),
+ * and a skipped page would land after the pages that follow it in the draft.
+ *
+ * Groups under a Front/Back Matter container keep {@link siblingOrderKey}: the
+ * default matter pages' fixed URL slots interleave with custom pages' literal
+ * slots there, and skip never applies to them.
+ *
+ * @param draftRankById Page id → index in the draft book. Built from the live
+ *   (adopted) ids, so pages created by this run are ranked too.
  */
-const orderPageAfterPreviousSibling = async (
-  newPageId: string,
-  page: RemixerSubPageState,
-  pages: RemixerSubPageState[],
-  subdomain: string,
-  group?: {
-    parent: RemixerSubPageState | undefined;
-    children: RemixerSubPageState[];
-  },
-): Promise<void> => {
-  const newPid = parseInt(newPageId, 10);
-  if (Number.isNaN(newPid)) return;
-
-  const parentId = page.parentID ?? "-1";
-  const parent = group
-    ? group.parent
-    : pages.find((p) => p["@id"] === parentId);
-  const currentPath = siblingOrderKey(page, parent);
-
-  // Siblings with a real, resolved numeric ID (excludes still-pending new- pages)
-  const siblings = (group?.children ?? pages).filter((p) => {
-    if (p["@id"] === newPageId) return false;
-    if ((p.parentID ?? "-1") !== parentId) return false;
-    return !Number.isNaN(parseInt(p["@id"], 10));
-  });
-
-  if (siblings.length === 0) return; // First child — MindTouch orders it first automatically
-
-  // Sort ascending by order key so we can find the nearest predecessor
-  const sorted = [...siblings].sort((a, b) =>
-    compareSiblingOrderKeys(
+export const makeDraftSiblingComparator = (
+  draftRankById: Map<string, number>,
+  parent: RemixerSubPageState | undefined,
+  coverId?: string,
+): SiblingComparator => {
+  if (parent && isMatterNode(parent, coverId)) {
+    return (a, b) =>
+      compareSiblingOrderKeys(
+        siblingOrderKey(a, parent),
+        siblingOrderKey(b, parent),
+      );
+  }
+  return (a, b) => {
+    const backMatter =
+      (isBackMatterNode(a, coverId) ? 1 : 0) -
+      (isBackMatterNode(b, coverId) ? 1 : 0);
+    if (backMatter !== 0) return backMatter;
+    const rankA = draftRankById.get(a["@id"]);
+    const rankB = draftRankById.get(b["@id"]);
+    if (rankA !== undefined && rankB !== undefined) return rankA - rankB;
+    // Not in the draft (shouldn't happen): after ranked pages, then by slot.
+    if (rankA !== undefined) return -1;
+    if (rankB !== undefined) return 1;
+    return compareSiblingOrderKeys(
       siblingOrderKey(a, parent),
       siblingOrderKey(b, parent),
-    ),
-  );
-
-  // Nearest sibling whose order key is strictly less than ours
-  const prevSibling = [...sorted]
-    .reverse()
-    .find(
-      (s) => compareSiblingOrderKeys(siblingOrderKey(s, parent), currentPath) < 0,
     );
+  };
+};
 
-  if (!prevSibling) return; // Page is first in position; no ordering call needed
+/** One MindTouch order call: put `pageId` right after `afterId`. */
+export type SiblingPlacement = { pageId: string; afterId: string };
 
-  const prevSiblingPid = parseInt(prevSibling["@id"], 10);
-  if (Number.isNaN(prevSiblingPid)) return;
+/**
+ * Plans the final ordering pass for one sibling group: walks the children in
+ * `compare` order and, for each, names the nearest sibling that sorts strictly
+ * before it. Applying the placements in sequence (each page moved right after
+ * its predecessor) leaves the group in `compare` order whatever order the
+ * library had it in. The first page needs no call: every other page is moved
+ * after it. Pages without a live numeric id are left out, as MindTouch can't
+ * order them.
+ */
+export const planSiblingPlacements = (
+  children: RemixerSubPageState[],
+  compare: SiblingComparator,
+): SiblingPlacement[] => {
+  const live = children.filter((p) => !Number.isNaN(parseInt(p["@id"], 10)));
+  const sorted = [...live].sort(compare);
+  const placements: SiblingPlacement[] = [];
+  sorted.forEach((page, i) => {
+    // Nearest earlier page that sorts strictly before this one. With a total
+    // order that's just sorted[i - 1]; scanning back also skips any sibling
+    // that compares equal, which would otherwise be "placed after" itself.
+    for (let j = i - 1; j >= 0; j--) {
+      if (compare(sorted[j], page) < 0) {
+        placements.push({ pageId: page["@id"], afterId: sorted[j]["@id"] });
+        return;
+      }
+    }
+  });
+  return placements;
+};
+
+/**
+ * Puts a page right after another sibling using the MindTouch page-order API.
+ * Non-fatal: logs a warning if the call fails so the rest of the job continues.
+ */
+const placePageAfterSibling = async (
+  { pageId, afterId }: SiblingPlacement,
+  subdomain: string,
+): Promise<void> => {
+  const newPid = parseInt(pageId, 10);
+  const prevSiblingPid = parseInt(afterId, 10);
+  if (Number.isNaN(newPid) || Number.isNaN(prevSiblingPid)) return;
 
   try {
     // Retried because a dropped order call leaves the page misplaced while
@@ -762,7 +802,7 @@ const orderPageAfterPreviousSibling = async (
     });
     if (!response.ok) {
       remixerLog.warn(
-        `Could not order page ${newPageId} after ${prevSibling["@id"]}: ${response.status}`,
+        `Could not order page ${pageId} after ${afterId}: ${response.status}`,
       );
     }
   } catch (err) {
@@ -2992,34 +3032,26 @@ const runRemixerJob = async ({
       const groupsToOrder = new Set<string>(finalRoots);
       placedPages.forEach((p) => groupsToOrder.add(p.parentID ?? "-1"));
 
-      // Process each group's children in pathNumber order, delegating the
-      // actual placement to `orderPageAfterPreviousSibling` (same helper used
-      // during create/import) so every page ends up exactly where its
-      // pathNumber says it should be.
+      // Draft position per page. `pages` is the draft in the order the user
+      // arranged it, and its objects carry the adopted live ids by now.
+      const draftRankById = new Map(pages.map((p, i) => [p["@id"], i]));
+
+      // Process each group's children in draft order, placing each after its
+      // already-placed predecessor, so the library matches the remixer tree.
       for (const parentId of groupsToOrder) {
         const children = (finalChildrenOf.get(parentId) ?? [])
           .map((id) => finalById.get(id)!)
           .filter(Boolean);
         if (children.length === 0) continue;
         const parent = finalById.get(parentId);
-        // Sort by order key ascending so each page is ordered after an
-        // already-placed predecessor within its sibling group.
-        const sortedChildren = [...children].sort((a, b) =>
-          compareSiblingOrderKeys(
-            siblingOrderKey(a, parent),
-            siblingOrderKey(b, parent),
-          ),
+        const compare = makeDraftSiblingComparator(
+          draftRankById,
+          parent,
+          coverId,
         );
-
-        for (const child of sortedChildren) {
+        for (const placement of planSiblingPlacements(children, compare)) {
           stopIfShuttingDown();
-          await orderPageAfterPreviousSibling(
-            child["@id"],
-            child,
-            finalBook,
-            subdomain,
-            { parent, children },
-          );
+          await placePageAfterSibling(placement, subdomain);
         }
       }
 
