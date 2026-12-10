@@ -733,6 +733,47 @@ export const resolveInheritedFormattedPathPrefix = (
   return null;
 };
 
+/**
+ * True when the nearest ancestor that decides numbering is a "Skip Auto Number"
+ * page. An ancestor with `formattedPathOverride` stops the walk: its subtree
+ * inherits the custom prefix (see `resolveInheritedFormattedPathPrefix`), even
+ * if that ancestor is also marked skip. Mirrored server-side by the publish
+ * job's `inSkippedBranch` propagation in remixer-service.ts.
+ */
+export const isUnderSkippedAutoNumberAncestor = (
+  page: RemixerSubPage,
+  nodesById: Map<string, RemixerSubPage>,
+): boolean => {
+  let parentId = page.parentID ?? "-1";
+  const visited = new Set<string>();
+  while (parentId !== "-1" && !visited.has(parentId)) {
+    visited.add(parentId);
+    const ancestor = nodesById.get(parentId);
+    if (!ancestor) return false;
+    if (ancestor.formattedPathOverride === true) return false;
+    if (ancestor.skipAutoNumber === true) return true;
+    parentId = ancestor.parentID ?? "-1";
+  }
+  return false;
+};
+
+/**
+ * Number shown for a "Skip Auto Number" page: the level's default prefix plus
+ * the user-typed `formattedPathIndex`, or "" (no number) when the index is blank.
+ * The prefix is not editable for a skipped page; only `formattedPathOverride`
+ * unlocks it.
+ */
+export const getSkippedPageFormattedPath = (
+  page: RemixerSubPage,
+  numberPath: string[],
+  pathLevelFormats: PathLevelFormat[],
+): string => {
+  const index = stripObjectObjectMarker(page.formattedPathIndex).trim();
+  if (!index) return "";
+  const { prefix } = splitFormattedPathParts(numberPath, pathLevelFormats, 1);
+  return prefix ? joinPrefixAndIndex(prefix, index).trim() : index;
+};
+
 export const getRemixerDisplayTitle = (
   page: RemixerSubPage,
   numberPath: string[],
@@ -772,8 +813,21 @@ export const getRemixerDisplayTitle = (
       ? `${overriddenFormattedPath}: ${cleanTitle}`
       : cleanTitle;
   }
-  // Skipped from the sequence and not separately given custom text — no number to show.
+  // Skipped from the sequence: show only the user's own index (if any).
   if (page.skipAutoNumber === true) {
+    const skippedPath = getSkippedPageFormattedPath(
+      page,
+      numberPath,
+      pathLevelFormats,
+    );
+    return skippedPath ? `${skippedPath}: ${cleanTitle}` : cleanTitle;
+  }
+  // Descendants of a skipped page are unnumbered too (unless a nearer ancestor
+  // carries custom prefix text, which its subtree inherits instead).
+  if (
+    remixerPathLookup &&
+    isUnderSkippedAutoNumberAncestor(page, remixerPathLookup.nodesById)
+  ) {
     return cleanTitle;
   }
   const inherited =
@@ -1071,11 +1125,29 @@ export const buildBookPaths = (
 
     const leafSlot = isMatterCustom ? (ordinalPath[0] ?? "") : "";
     const numberedPath = isMatterCustom ? leafSlot : computedNumberedPath;
+    // Skip pages keep their internal ordinal slot (pathNumber/numberedPath, used
+    // for URL slugs) but publish their user-typed index only; their descendants
+    // publish with no number. Suppressed with ignoreOverrides, like the skip itself.
+    const isSkipped =
+      ignoreOverrides !== true &&
+      !hasOverride &&
+      !isMatterCustom &&
+      node.skipAutoNumber === true;
+    const isUnderSkipped =
+      ignoreOverrides !== true &&
+      !hasOverride &&
+      !isMatterCustom &&
+      !isSkipped &&
+      isUnderSkippedAutoNumberAncestor(node, nodesById);
     const formattedPath = hasOverride
       ? stripObjectObjectMarker(node.formattedPath)
       : isMatterCustom
         ? leafSlot
-        : (inheritedPrefix ?? computedFormattedPath);
+        : isSkipped
+          ? getSkippedPageFormattedPath(node, ordinalPath, pathLevelFormats)
+          : isUnderSkipped
+            ? ""
+            : (inheritedPrefix ?? computedFormattedPath);
 
     return {
       ...node,
