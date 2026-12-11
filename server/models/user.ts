@@ -47,6 +47,15 @@ export type UserInterface = Document & {
     facultyURL?: string;
   };
   verifiedInstructor?: boolean;
+  bennyAccess?: {
+    source?: "manual" | "monthly_budget";
+    budgetMonth?: string;
+    budgetOverrideMonth?: string;
+    suspended: boolean;
+    updatedAt: Date;
+    updatedBy: string;
+    reason: string;
+  };
   /**
    * Generic per-user record of one-off UI prompts (banners, tours, welcome
    * dialogs) the user has seen, dismissed, or completed. Keyed by a stable
@@ -66,7 +75,7 @@ export type SanitizedUserInterface = Omit<
  * Query SELECT params to ignore sensitive data
  */
 export const SanitizedUserSelectQuery =
-  "-password -customAvatar -authType -roles -isSystem -salt -hash -pinnedProjects -authorizedApps -lastResetAttempt -resetToken -tokenExpiry -uxAcknowledgments";
+  "-password -customAvatar -authType -roles -isSystem -salt -hash -pinnedProjects -authorizedApps -lastResetAttempt -resetToken -tokenExpiry -uxAcknowledgments -bennyAccess";
 
 export const SanitizedUserSelectProjection = {
   _id: 0,
@@ -78,6 +87,7 @@ export const SanitizedUserSelectProjection = {
   salt: 0,
   hash: 0,
   uxAcknowledgments: 0,
+  bennyAccess: 0,
 };
 
 export const DEFAULT_PINNED_PROJECTS = [
@@ -184,6 +194,15 @@ const UserSchema = new Schema<UserInterface>(
      * in lists of users and team members.
      */
     isSystem: Boolean,
+    bennyAccess: {
+      source: { type: String, enum: ["manual", "monthly_budget"] },
+      budgetMonth: String,
+      budgetOverrideMonth: String,
+      suspended: { type: Boolean, default: false },
+      updatedAt: Date,
+      updatedBy: String,
+      reason: String,
+    },
     /**
      * The type of user, either a student or an instructor.
      */

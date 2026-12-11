@@ -21,9 +21,20 @@ const UserDropdown: React.FC<UserDropdownProps> = ({
 
   return (
     <Menu>
-      <Menu.Button className="!max-h-[36px] !w-full nav:!w-auto">
+      <Menu.Button
+        className="min-h-[36px]! max-h-[36px]! w-full! nav:w-auto! whitespace-nowrap"
+        style={{
+          height: "36px",
+          minHeight: "36px",
+          maxHeight: "36px",
+          paddingLeft: "14px",
+          paddingRight: "14px",
+          fontSize: "14px",
+          whiteSpace: "nowrap",
+        }}
+      >
         {showAvatar && <Avatar src={`${user.avatar}`} name={`${user.firstName} ${user.lastName}`} size="xs" />}
-        <Text size="sm" className="text-white">
+        <Text size="sm" className="text-white whitespace-nowrap" style={{ whiteSpace: "nowrap" }}>
           {user.firstName} {user.lastName}
         </Text>
       </Menu.Button>

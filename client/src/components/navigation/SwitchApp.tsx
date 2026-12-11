@@ -34,13 +34,27 @@ const SwitchApp: React.FC<SwitchAppProps> = ({ parent, user }) => {
     }
 
     return (
-        <div className="flex items-center gap-4">
+        <div className="flex items-center">
             <Button
+                size="sm"
                 onClick={() => {
                     window.location.href = switchToApp.href;
                 }}
                 aria-label={`Back to ${switchToApp.label}`}
-                icon={<IconSwitchHorizontal className="pb-1!" />}
+                className="min-h-[36px]! max-h-[36px]! px-3.5! py-1.5! text-sm! whitespace-nowrap"
+                style={{
+                    height: "36px",
+                    minHeight: "36px",
+                    maxHeight: "36px",
+                    paddingLeft: "14px",
+                    paddingRight: "14px",
+                    paddingTop: "6px",
+                    paddingBottom: "6px",
+                    fontSize: "14px",
+                    lineHeight: "20px",
+                    whiteSpace: "nowrap",
+                }}
+                icon={<IconSwitchHorizontal size={16} />}
                 iconPosition="left"
             >
                 {switchToApp.label}

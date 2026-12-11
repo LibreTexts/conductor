@@ -30,12 +30,23 @@ const SupportDropdown: React.FC<SupportDropdownProps> = () => {
 
     return (
         <Menu>
-            <Menu.Button className="!w-full !nav:w-auto">
+            <Menu.Button
+                className="min-h-[36px]! max-h-[36px]! w-full! nav:w-auto! whitespace-nowrap"
+                style={{
+                    height: "36px",
+                    minHeight: "36px",
+                    maxHeight: "36px",
+                    paddingLeft: "14px",
+                    paddingRight: "14px",
+                    fontSize: "14px",
+                    whiteSpace: "nowrap",
+                }}
+            >
                 Support
             </Menu.Button>
             <Menu.Items className="z-[10000]!">
-                {itemsArr.map((item) => (
-                    <Menu.Item {...item} />
+                {itemsArr.map((item, idx) => (
+                    <Menu.Item key={idx} {...item} />
                 ))}
             </Menu.Items>
         </Menu>

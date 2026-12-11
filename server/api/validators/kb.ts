@@ -1,3 +1,4 @@
+import { attachmentManifestSchema } from "../../util/agentAttachments.js";
 import { z } from "zod";
 
 const KBUUIDParams = z.object({
@@ -129,7 +130,80 @@ export const CreateAgentSessionValidator = z.object({
 // Agent Query
 export const AgentQueryLangGraphValidator = z.object({
   body: z.object({
-    query: z.string().min(1, "Query is required and must be a non-empty string"),
+    query: z.string().min(1, "Query is required and must be a non-empty string").max(16000),
+    attachments: attachmentManifestSchema.optional(),
     sessionId: z.string().min(1, "SessionId is required and must be a non-empty string"),
+    screenContext: z
+      .object({
+        pathname: z.string().max(500),
+        pageTitle: z.string().max(300),
+        activeSection: z.string().max(200).optional(),
+        routeParams: z.record(z.string(), z.string()).optional(),
+        visibleText: z.string().max(4500),
+      })
+      .optional(),
   }),
+});
+
+// Agent Text-to-Speech
+export const AgentSpeakValidator = z.object({
+  body: z.object({
+    text: z.string().min(1, "Text is required").max(4096),
+    voice: z
+      .enum([
+        "alloy",
+        "ash",
+        "ballad",
+        "coral",
+        "echo",
+        "fable",
+        "onyx",
+        "nova",
+        "sage",
+        "shimmer",
+        "verse",
+        "marin",
+        "cedar",
+      ])
+      .optional()
+      .default("marin"),
+    styleInstructions: z.string().max(400).optional(),
+  }),
+});
+
+export const AgentDeleteSessionValidator = z.object({
+  params: z.object({
+    sessionId: z.string().min(1),
+  }),
+});
+
+export const AgentMessageFeedbackValidator = z.object({
+  params: z.object({
+    sessionId: z.string().min(1),
+  }),
+  body: z.object({
+    messageIndex: z.number().int().min(0),
+    feedback: z.enum(["up", "down"]).nullable(),
+  }),
+});
+
+export const AgentToggleServerValidator = z.object({
+  body: z.object({
+    serverName: z.string().min(1).max(60),
+    enabled: z.boolean(),
+  }),
+});
+
+export const AgentToggleToolValidator = z.object({
+  body: z.object({
+    toolName: z.string().min(1),
+    enabled: z.boolean(),
+  }),
+});
+
+
+export const AgentApprovalValidator = z.object({
+  params: z.object({ approvalId: z.string().uuid() }),
+  query: z.object({ stream: z.enum(["true", "false"]).optional() }).default({}),
+  body: z.object({ approved: z.boolean() }).strict(),
 });

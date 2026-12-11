@@ -52,6 +52,32 @@ export const getWithProjectIDParamSchema = z.object({
   }),
 });
 
+// Shared by the HTTP routes and MCP tools; no MCP-specific input extensions.
+export const userProjectListSchema = z.object({ query: z.object({}) });
+
+export const getProjectSchema = z.object({
+  query: z.object({
+    projectID: z.string().length(10),
+    include: z.union([z.array(z.unknown()), z.literal("")]).optional(),
+  }),
+});
+
+const optionalQueryBoolean = z.union([
+  z.boolean(),
+  z.enum(["true", "false", "1", "0", ""]),
+]).optional().transform((value) => {
+  if (value === undefined || value === "") return undefined;
+  return value === true || value === "true" || value === "1";
+});
+
+export const getProjectTeamSchema = z.object({
+  params: getWithProjectIDParamSchema.shape.params,
+  query: z.object({
+    combine: optionalQueryBoolean,
+    excludeCurrent: optionalQueryBoolean,
+  }),
+});
+
 export const CheckTeamLibraryAccessSchema = z.object({
   query: z.object({
     library: z.string().min(1).max(100).optional(),

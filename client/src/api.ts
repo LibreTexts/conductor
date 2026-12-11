@@ -1,3 +1,48 @@
+import { readAgentStream, type AgentStreamCallbacks } from "./utils/agentStream";
+export interface AgentChecklist {
+  id: string; title: string;
+  items: Array<{ id: string; label: string; tool_name: string; server_name: string;
+    status: "pending" | "waiting_approval" | "waiting_change" | "running" | "completed" | "failed" | "uncertain" | "cancelled"; detail?: string }>;
+}
+export type AgentRunResponse = {
+      err: boolean;
+      approvalUpdates?: AgentApprovalUpdate[];
+      approval?: AgentApprovalCard;
+      checklist?: AgentChecklist;
+      attachmentAction?: AgentAttachmentAction;
+      response: string;
+      sources: Array<{
+        number: number;
+        title: string;
+        description: string;
+        slug?: string;
+        url: string;
+        relevanceScore?: number;
+        source: "kb" | "web";
+      }>;
+      steps?: Array<{
+        stepNumber: number;
+        toolType: string;
+        title: string;
+        serverName?: string;
+        toolName?: string;
+        input?: Record<string, any>;
+        outputPreview?: string;
+        durationMs?: number;
+        status: "completed" | "error";
+      }>;
+      durationMs?: number;
+      query: string;
+      timestamp: string;
+    };
+export interface AgentApprovalCard {
+  id: string;
+  status: "pending" | "approved" | "rejected" | "expired" | "failed" | "superseded" | "moved";
+  expiresAt: string;
+  actions: Array<{ toolName: string; serverName: string; intent: string; parameters: Record<string, any> }>;
+}
+export interface AgentApprovalUpdate { approval: AgentApprovalCard; checklist?: AgentChecklist }
+
 import axios, { AxiosRequestConfig } from "axios";
 import type {
   BookGraph,
@@ -327,6 +372,10 @@ class API {
   }
 
   // ASSETS
+  async uploadAgentAttachments(actionId: string, parameters: Record<string, string>, files: FormData) {
+    return axios.post<ConductorBaseResponse>(`/agent/attachments/${encodeURIComponent(actionId)}`, files, { headers: { "Content-Type": "multipart/form-data" }, params: { parameters: JSON.stringify(parameters) } });
+  }
+
   async addProjectFile(
     projectID: string,
 
@@ -2934,9 +2983,118 @@ class API {
     return res.data;
   }
 
-  async queryLangGraphAgent(query: string, sessionId: string) {
+  /**
+   * Get non-deleted agent sessions for the current user (where is_deleted = false)
+   */
+  async getAgentSessions() {
+    const res = await axios.get<
+      {
+        sessions: Array<{
+          sessionId: string;
+          title: string;
+          is_deleted: boolean;
+          updatedAt: string;
+          messages: Array<{
+            role: "user" | "agent";
+            content: string;
+            approval?: AgentApprovalCard;
+      checklist?: AgentChecklist;
+            feedback?: "up" | "down" | null;
+            durationMs?: number;
+            tokenUsage?: {
+              promptTokens: number;
+              completionTokens: number;
+              totalTokens: number;
+            };
+            steps?: Array<{
+              stepNumber: number;
+              toolType: string;
+              title: string;
+              serverName?: string;
+              toolName?: string;
+              input?: Record<string, any>;
+              outputPreview?: string;
+              durationMs?: number;
+              status: "completed" | "error";
+            }>;
+            sources?: Array<{
+              number: number;
+              title: string;
+              url: string;
+              source: "kb" | "web";
+            }>;
+            timestamp?: string;
+          }>;
+        }>;
+      } & ConductorBaseResponse
+    >("/agent/sessions");
+
+    return res.data;
+  }
+
+  /**
+   * Soft-delete an agent session in MongoDB (sets is_deleted = true)
+   */
+  async deleteAgentSession(sessionId: string) {
+    const res = await axios.delete<
+      {
+        sessionId: string;
+        is_deleted: boolean;
+      } & ConductorBaseResponse
+    >(`/agent/session/${encodeURIComponent(sessionId)}`);
+
+    return res.data;
+  }
+
+  /**
+   * Record thumbs-up or thumbs-down feedback on an agent message in MongoDB
+   */
+  async recordAgentMessageFeedback(
+    sessionId: string,
+    messageIndex: number,
+    feedback: "up" | "down" | null
+  ) {
     const res = await axios.post<
       {
+        sessionId: string;
+        messageIndex: number;
+        feedback: "up" | "down" | null;
+      } & ConductorBaseResponse
+    >(`/agent/session/${encodeURIComponent(sessionId)}/feedback`, {
+      messageIndex,
+      feedback,
+    });
+
+    return res.data;
+  }
+
+  async resolveAgentApproval(approvalId: string, approved: boolean, callbacks?: AgentStreamCallbacks) {
+    if (callbacks) {
+      const baseUrl = axios.defaults.baseURL || "/api/v1";
+      const response = await fetch(`${baseUrl}/agent/approval/${encodeURIComponent(approvalId)}?stream=true`, {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json", Accept: "text/event-stream", "X-Requested-With": "XMLHttpRequest" }, body: JSON.stringify({ approved }),
+      });
+      return readAgentStream<AgentRunResponse>(response, callbacks);
+    }
+    const res = await axios.post(`/agent/approval/${encodeURIComponent(approvalId)}`, { approved }, { timeout: 120_000 });
+    return res.data;
+  }
+
+  async queryLangGraphAgent(
+    query: string,
+    sessionId: string,
+    screenContext?: {
+      pathname: string;
+      pageTitle: string;
+      activeSection?: string;
+      routeParams?: Record<string, string>;
+      visibleText: string;
+    }
+  ) {
+    const res = await axios.post<
+      {
+        approval?: AgentApprovalCard;
+      checklist?: AgentChecklist;
         response: string;
         sources: Array<{
           number: number;
@@ -2947,14 +3105,347 @@ class API {
           relevanceScore?: number;
           source: "kb" | "web";
         }>;
+        steps?: Array<{
+          stepNumber: number;
+          toolType: string;
+          title: string;
+          serverName?: string;
+          toolName?: string;
+          input?: Record<string, any>;
+          outputPreview?: string;
+          durationMs?: number;
+          status: "completed" | "error";
+        }>;
+        durationMs?: number;
         query: string;
         timestamp: string;
       } & ConductorBaseResponse
     >("/agent/query-langgraph", {
       query,
       sessionId,
+      ...(screenContext ? { screenContext } : {}),
     });
 
+    return res.data;
+  }
+
+  /**
+   * Stream agent execution trace steps in real time via SSE while waiting for the final answer
+   */
+  async streamLangGraphAgent(
+    query: string,
+    sessionId: string,
+    callbacks?: {
+      onApprovalUpdate?: (update: AgentApprovalUpdate) => void;
+      onChecklist?: (checklist: AgentChecklist) => void;
+      onStatus?: (status: string) => void;
+      onStep?: (step: {
+        stepNumber: number;
+        toolType: string;
+        title: string;
+        serverName?: string;
+        toolName?: string;
+        input?: Record<string, any>;
+        outputPreview?: string;
+        durationMs?: number;
+        status: "completed" | "error";
+      }) => void;
+    },
+    screenContext?: {
+      pathname: string;
+      pageTitle: string;
+      activeSection?: string;
+      routeParams?: Record<string, string>;
+      visibleText: string;
+    },
+    attachments?: AgentAttachment[]
+  ) {
+    const baseUrl = axios.defaults.baseURL || "/api/v1";
+    const resp = await fetch(
+      `${baseUrl}/agent/query-langgraph?stream=true`,
+      {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+          "X-Requested-With": "XMLHttpRequest",
+        },
+        body: JSON.stringify({
+          query,
+          sessionId,
+          ...(attachments?.length ? { attachments } : {}),
+          ...(screenContext ? { screenContext } : {}),
+        }),
+      }
+    );
+
+    return readAgentStream<AgentRunResponse>(resp, callbacks);
+  }
+
+  /**
+   * Transcribe user voice audio using OpenAI gpt-transcribe
+   */
+  async transcribeAgentAudio(
+    audioBlob: Blob,
+    filename = "voice.webm",
+    signal?: AbortSignal
+  ) {
+    const formData = new FormData();
+    formData.append("audio", audioBlob, filename);
+
+    const res = await axios.post<
+      {
+        text: string;
+      } & ConductorBaseResponse
+    >("/agent/transcribe", formData, {
+      signal,
+      timeout: 60_000,
+      headers: {
+        "Content-Type": "multipart/form-data",
+      },
+    });
+
+    return res.data;
+  }
+
+  /**
+   * Synthesize WAV speech using OpenAI gpt-realtime-2.1-mini
+   */
+  async speakAgentText(
+    text: string,
+    voice = "marin",
+    styleInstructions?: string,
+    signal?: AbortSignal
+  ): Promise<Blob> {
+    const res = await axios.post<Blob>(
+      "/agent/speak",
+      { text, voice, styleInstructions },
+      { responseType: "blob", signal, timeout: 70_000 }
+    );
+    return res.data;
+  }
+
+  /**
+   * Fetch screen-sharing availability for verified instructors.
+   */
+  async getAgentCapabilities() {
+    const res = await axios.get<{ err: boolean; screenSharing: { enabled: boolean }; attachments?: { enabled: boolean; beta: boolean } }>(
+      "/agent/capabilities", { timeout: 10_000 }
+    );
+    return res.data;
+  }
+
+  /** Fetch the Information Network for SuperAdmins. */
+  async getInsightsAgentSession() {
+    return (await axios.get("/agent/admin/session")).data;
+  }
+  async getInsightsEndpointStatus() {
+    return (await axios.get("/agent/admin/endpoints")).data;
+  }
+  async sendInsightsAgentMessage(message: string, sessionId?: string, screenshots?: Array<{ name: string; dataUrl: string }>) {
+    return (await axios.post("/agent/admin/chat", { message, ...(sessionId ? { sessionId } : {}), ...(screenshots?.length ? { screenshots } : {}) }, { timeout: 180_000 })).data;
+  }
+  async decideInsightsTool(proposalId: string, approved: boolean) {
+    return (await axios.post(`/agent/admin/proposals/${encodeURIComponent(proposalId)}/decision`, { approved }, { timeout: 60_000 })).data;
+  }
+  async reindexInsightsEndpoints() {
+    return (await axios.post("/agent/admin/endpoints/reindex", {}, { timeout: 180_000 })).data;
+  }
+
+  async setBennyAccess(userId: string, suspended: boolean, reason: string) {
+    return (await axios.patch(`/agent/users/${encodeURIComponent(userId)}/access`, { suspended, reason })).data;
+  }
+
+  async getAgentBilling() {
+    return (await axios.get("/agent/billing", { timeout: 20000 })).data;
+  }
+
+  async getAgentNetwork() {
+    const res = await axios.get<
+      {
+        network: {
+          agent: {
+            name: string;
+            model: string;
+            role: string;
+          };
+          navigator: {
+            name: string;
+            metaTools: string[];
+            localTools: string[];
+          };
+          localServer?: {
+            id: string;
+            name: "Local Tools";
+            description: string;
+            icon: "local";
+            enabled: boolean;
+            toolCount: number;
+            activeToolCount: number;
+            tools: Array<{
+              id: string;
+              name: string;
+              server_name: string;
+              description: string;
+              execution_type: string;
+              method: string;
+              route: string;
+              input_schema: Record<string, any>;
+              enabled: boolean;
+              effectiveEnabled: boolean;
+              betaPaused?: boolean;
+              unavailableReason?: string;
+            }>;
+          };
+          servers: Array<{
+            id: string;
+            name: string;
+            description: string;
+            icon: "projects" | "books" | "insights";
+            enabled: boolean;
+            toolCount: number;
+            activeToolCount: number;
+            tools: Array<{
+              id: string;
+              name: string;
+              server_name: string;
+              description: string;
+              execution_type: string;
+              method: string;
+              route: string;
+              input_schema: Record<string, any>;
+              enabled: boolean;
+              effectiveEnabled: boolean;
+              betaPaused?: boolean;
+              unavailableReason?: string;
+            }>;
+          }>;
+        };
+      } & ConductorBaseResponse
+    >("/agent/network");
+    return res.data;
+  }
+
+  /**
+   * Connect or disconnect an entire MCP server (or "Local Tools") in the Information Network (SuperAdmin only)
+   */
+  async toggleAgentNetworkServer(
+    serverName: string,
+    enabled: boolean
+  ) {
+    const res = await axios.patch("/agent/network/server", {
+      serverName,
+      enabled,
+    });
+    if (!res.data.err) window.dispatchEvent(new Event("benny-network-changed"));
+    return res.data;
+  }
+
+  /**
+   * Connect or disconnect a single MCP tool in the Information Network (SuperAdmin only)
+   */
+  async toggleAgentNetworkTool(toolName: string, enabled: boolean) {
+    const res = await axios.patch("/agent/network/tool", {
+      toolName,
+      enabled,
+    });
+    if (!res.data.err) window.dispatchEvent(new Event("benny-network-changed"));
+    return res.data;
+  }
+
+  /**
+   * Fetch SuperAdmin Agent Usage, Token Spend & Conversation Analytics
+   */
+  async searchInsightsUsers(query: string) {
+    const res = await axios.get<{ err: boolean; errMsg?: string; users: Array<{ userId: string; name: string; email: string; matchedSessionId?: string }>; hasMore: boolean }>("/agent/admin/users/search", { params: { query } });
+    return res.data;
+  }
+
+  async getAgentAnalytics(userId?: string, sessionId?: string) {
+    const res = await axios.get<
+      {
+        summary: {
+          hasMoreSessions: boolean;
+          totalSessions: number;
+          activeSessions: number;
+          deletedSessions: number;
+          totalQueries: number;
+          totalTokens: number;
+          promptTokens: number;
+          completionTokens: number;
+          uniqueInstructors: number;
+          helpfulCount: number;
+          unhelpfulCount: number;
+        };
+        instructors: Array<{
+          canManageAccess: boolean;
+          promptsLast24h: number;
+          bennyAccess?: { suspended: boolean; updatedAt?: string; updatedBy?: string; reason?: string };
+          userId: string;
+          name: string;
+          email: string;
+          avatar?: string;
+          sessionCount: number;
+          activeSessionCount: number;
+          deletedSessionCount: number;
+          queryCount: number;
+          totalTokens: number;
+          promptTokens: number;
+          completionTokens: number;
+          helpfulCount: number;
+          unhelpfulCount: number;
+          lastActiveAt: string;
+        }>;
+        sessions: Array<{
+          sessionId: string;
+          userId: string;
+          userName: string;
+          userEmail: string;
+          userAvatar?: string;
+          title: string;
+          is_deleted: boolean;
+          queryCount: number;
+          messageCount: number;
+          totalTokens: number;
+          promptTokens: number;
+          completionTokens: number;
+          helpfulCount: number;
+          unhelpfulCount: number;
+          createdAt: string;
+          updatedAt: string;
+          messages: Array<{
+            checklist?: AgentChecklist;
+            role: "user" | "agent";
+            content: string;
+            feedback?: "up" | "down" | null;
+            durationMs?: number;
+            tokenUsage?: {
+              promptTokens: number;
+              completionTokens: number;
+              totalTokens: number;
+            };
+            steps?: Array<{
+              stepNumber: number;
+              toolType: string;
+              title: string;
+              serverName?: string;
+              toolName?: string;
+              input?: Record<string, any>;
+              outputPreview?: string;
+              durationMs?: number;
+              status: "completed" | "error";
+            }>;
+            sources?: Array<{
+              title: string;
+              slug?: string;
+              url: string;
+            }>;
+            timestamp?: string;
+          }>;
+        }>;
+      } & ConductorBaseResponse
+    >("/agent/analytics", { params: { userId, sessionId } });
     return res.data;
   }
 
@@ -4153,3 +4644,6 @@ class API {
 }
 
 export default new API();
+
+export interface AgentAttachment { id: string; name: string; size: number; type: string }
+export interface AgentAttachmentAction { actionId: string; parameters: Record<string, string>; label: string; destination: { label: string; href: string }; fileField: string; attachments: AgentAttachment[] }

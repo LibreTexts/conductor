@@ -1,0 +1,171 @@
+{
+  "servers": [
+    {
+      "id": "projects_mcp",
+      "name": "Projects MCP",
+      "description": "Access Conductor projects, project metadata, team rosters, and project files/folders.",
+      "icon": "projects",
+      "enabled": true
+    },
+    {
+      "id": "books_mcp",
+      "name": "Books MCP",
+      "description": "Search the LibreTexts Commons catalog, inspect textbook details, Tables of Contents (TOC), licensing reports, and linked projects.",
+      "icon": "books",
+      "enabled": true
+    },
+    {
+      "id": "insights_mcp",
+      "name": "Insights MCP",
+      "description": "Semantic vector search over LibreTexts Insight Knowledge Base articles (kb_pages) and historical resolved support tickets (closed_support_tickets).",
+      "icon": "insights",
+      "enabled": true
+    }
+  ],
+  "tools": [
+    {
+      "name": "projects_create_project",
+      "server_name": "Projects MCP",
+      "description": "Create a new Conductor project with the given title and visibility (private or public). This writes a new project, makes the current user its lead, and creates default discussion threads and welcome messages. Ask for visibility if unspecified. Returns the new projectID; link to /projects/<projectID>.",
+      "execution_type": "http_api",
+      "method": "POST",
+      "route": "/project",
+      "validator": "Writes.createProjectInput"
+    },
+    {
+      "name": "projects_update_project_text",
+      "server_name": "Projects MCP",
+      "description": "Update an existing project's title, description, or notes. This overwrites only supplied text fields; an empty description or notes clears it. Requires membership permission. First read project details to confirm its identity and current values. Provide only fields the user requested. Does not change visibility, permissions, status, or team members. Returns a result; link to /projects/<projectID>.",
+      "execution_type": "http_api",
+      "method": "PATCH",
+      "route": "/project/text",
+      "validator": "Writes.updateProjectTextInput"
+    },
+    {
+      "name": "projects_list_my_projects",
+      "server_name": "Projects MCP",
+      "description": "List all Conductor projects that the current logged-in user belongs to.\n\n**When to use:** When the user asks about their projects, or when you need to find a project's 10-character `projectID` from its title before calling other project or file tools.\n\n**Context needed:** No parameters required; uses the current user's session automatically.",
+      "execution_type": "http_api",
+      "method": "GET",
+      "route": "/projects/all",
+      "validator": "Project.userProjectListSchema"
+    },
+    {
+      "name": "projects_get_project_details",
+      "server_name": "Projects MCP",
+      "description": "Get full details, properties, status, visibility, classification, notes, team members, and linked textbook IDs (`libreLibrary`, `libreCoverID`) for a specific Conductor project.\n\n**When to use:** When the user asks for details about a specific project or its properties.\n\n**Context needed:** Requires the 10-character `projectID`.",
+      "execution_type": "http_api",
+      "method": "GET",
+      "route": "/project",
+      "validator": "Project.getProjectSchema"
+    },
+    {
+      "name": "projects_list_project_files",
+      "server_name": "Projects MCP",
+      "description": "List all files and folders inside a Conductor project (or inside a specific subfolder).\n\n**When to use:** When the user asks what files or folders are in a project, or when you need a file's `fileID` or `access` setting ('public', 'users', 'instructors', 'team', 'mixed').\n\n**Context needed:** Requires `projectID`. Optionally pass `folderID` (UUID) to inspect a subfolder.",
+      "execution_type": "http_api",
+      "method": "GET",
+      "route": "/project/:projectID/files/content/:folderID?",
+      "validator": "File.getProjectFolderContentsSchema"
+    },
+    {
+      "name": "projects_get_project_team",
+      "server_name": "Projects MCP",
+      "description": "Get the team members, leads, liaisons, and auditors for a specific Conductor project.\n\n**When to use:** When the user asks who is on a project team or who the project leads are.\n\n**Context needed:** Requires the 10-character `projectID`.",
+      "execution_type": "http_api",
+      "method": "GET",
+      "route": "/project/:projectID/team",
+      "validator": "Project.getProjectTeamSchema"
+    },
+    {
+      "name": "projects_list_pinned_projects",
+      "server_name": "Projects MCP",
+      "description": "List the current user's pinned Conductor projects organized by folder.\n\n**When to use:** When the user asks which projects they have pinned on their home dashboard.",
+      "execution_type": "http_api",
+      "method": "GET",
+      "route": "/projects/pinned",
+      "validator": "Project.userProjectListSchema"
+    },
+    {
+      "name": "projects_list_recent_projects",
+      "server_name": "Projects MCP",
+      "description": "List the Conductor projects most recently edited or accessed by the current user.\n\n**When to use:** When the user asks about their recent projects or what they were working on recently.",
+      "execution_type": "http_api",
+      "method": "GET",
+      "route": "/projects/recent",
+      "validator": "Project.userProjectListSchema"
+    },
+    {
+      "name": "books_search_commons_catalog",
+      "server_name": "Books MCP",
+      "description": "Search and browse public textbooks in the LibreTexts Commons catalog.\n\n**When to use:** When the user wants to find a textbook by title, author, subject, or library, or when you need to resolve a book title to its `bookID` (format: 'library-coverID', e.g. 'chem-12345').\n\n**Token efficiency:** Pass the title in `searchQuery` and use `limit` (default 12) to keep results focused. Use the returned bookID with books_get_book_details.",
+      "execution_type": "http_api",
+      "method": "GET",
+      "route": "/search/books-v2",
+      "validator": "Search.bookSearchSchema"
+    },
+    {
+      "name": "books_browse_commons_catalog",
+      "server_name": "Books MCP",
+      "description": "Browse a page of the Commons catalog without a text search. Use books_search_commons_catalog to find a book by title, author, or subject.",
+      "execution_type": "http_api",
+      "method": "GET",
+      "route": "/commons/catalog",
+      "validator": "Book.getCommonsCatalogSchema"
+    },
+    {
+      "name": "books_get_book_details",
+      "server_name": "Books MCP",
+      "description": "Get full textbook details, author, license, summary, institution, and resource links for a LibreTexts book.\n\n**When to use:** When the user asks about a specific textbook's metadata, author, or license.\n\n**Context needed:** Requires `bookID` in 'library-coverID' format (e.g. 'chem-12345').",
+      "execution_type": "http_api",
+      "method": "GET",
+      "route": "/commons/book/:bookID",
+      "validator": "Book.getWithBookIDParamSchema"
+    },
+    {
+      "name": "books_get_book_toc",
+      "server_name": "Books MCP",
+      "description": "Get the hierarchical Table of Contents (TOC) tree (chapters, sections, and pages) for a LibreTexts textbook.\n\n**When to use:** When the user asks about the chapters, pages, structure, or outline of a textbook.\n\n**Context needed:** Requires `bookID` in 'library-coverID' format (e.g. 'chem-12345').",
+      "execution_type": "http_api",
+      "method": "GET",
+      "route": "/commons/book/:bookID/toc",
+      "validator": "Book.getWithBookIDParamSchema"
+    },
+    {
+      "name": "books_find_project_by_book",
+      "server_name": "Books MCP",
+      "description": "Find the Conductor `projectID` associated with a given LibreTexts `bookID`.\n\n**When to use:** When you have a `bookID` and need to find the Conductor `projectID` that manages that textbook.",
+      "execution_type": "http_api",
+      "method": "GET",
+      "route": "/project/find-by-book/:bookID",
+      "validator": "Project.findByBookSchema"
+    },
+    {
+      "name": "books_get_license_report",
+      "server_name": "Books MCP",
+      "description": "Get the OER license breakdown and page-level licensing compliance report for a LibreTexts textbook.\n\n**When to use:** When the user asks about a textbook's license breakdown, CC-BY compliance, or license restacker report.",
+      "execution_type": "http_api",
+      "method": "GET",
+      "route": "/commons/book/:bookID/licensereport",
+      "validator": "Book.getWithBookIDParamSchema"
+    },
+    {
+      "name": "insights_search_knowledge_base",
+      "server_name": "Insights MCP",
+      "description": "Search the official LibreTexts Insight Knowledge Base (`kb_pages` vector collection) for platform documentation, tutorials, how-to guides, and policies.\n\n**When to use:** When the user asks how to use a LibreTexts / Conductor / Remixer / ADAPT feature or needs official documentation links.",
+      "execution_type": "vector_kb",
+      "method": "VECTOR",
+      "route": "qdrant://kb_pages",
+      "validator": "vectorQuery"
+    },
+    {
+      "name": "insights_search_resolved_tickets",
+      "server_name": "Insights MCP",
+      "description": "Search historical resolved LibreTexts support tickets (`closed_support_tickets` vector collection, 4,860+ tickets) to find troubleshooting steps and staff solutions.\n\n**When to use:** When the user has a specific troubleshooting issue, error, or edge case not fully covered by general Insight articles.",
+      "execution_type": "vector_tickets",
+      "method": "VECTOR",
+      "route": "qdrant://closed_support_tickets",
+      "validator": "vectorQuery"
+    }
+  ]
+}

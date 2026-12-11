@@ -62,6 +62,7 @@ const ProjectsCompleted = lazyWithRetry(() => import('./screens/conductor/Projec
 const ProjectsFlagged = lazyWithRetry(() => import('./screens/conductor/Projects/ProjectsFlagged'));
 import ProjectTimeline from './components/projects/ProjectTimeline';
 const MyTasks = lazyWithRetry(() => import('./screens/conductor/Tasks'));
+const InsightsInformationNetwork = lazyWithRetry(() => import('./screens/conductor/Insights'));
 const MyH5P = lazyWithRetry(() => import('./screens/conductor/H5P'));
 const EditH5P = lazyWithRetry(() => import('./screens/conductor/H5P/Edit'));
 import ProjectView from './components/projects/ProjectView';
@@ -124,7 +125,8 @@ const Conductor = () => {
   // loader here (not around the routes) so it doesn't fire an API call app-wide.
   const isSupportRoute =
     location.pathname.startsWith('/support') ||
-    location.pathname.startsWith('/insight');
+    location.pathname === '/insight' ||
+    location.pathname.startsWith('/insight/');
 
   return (
     <div className='flex flex-col min-h-screen'>
@@ -143,6 +145,7 @@ const Conductor = () => {
           <PrivateRoute exact path='/search' component={Search} />
           <PrivateRoute exact path='/alerts' component={MyAlerts} />
           <PrivateRoute exact path='/tasks' component={MyTasks} />
+          <PrivateRoute exact path='/insights' component={InsightsInformationNetwork} />
           <PrivateRoute exact path='/h5p' component={MyH5P} />
           {/* One route for both, so a new activity's editor is not reloaded when its URL changes after the first save. */}
           <PrivateRoute exact path={['/h5p/new', '/h5p/:activityID/edit']} component={EditH5P} />
@@ -263,7 +266,7 @@ const Conductor = () => {
           <Route component={PageNotFound} />
           </Switch>
         </Suspense>
-        {/* <ChatBot /> */}
+        <ChatBot />
       </main>
       <Footer />
     </div>

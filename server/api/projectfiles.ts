@@ -188,7 +188,7 @@ function fileUploadHandler(req: Request, res: Response, next: NextFunction) {
           : file.mimetype === allowed
       );
       // @ts-ignore
-      if (!isAllowed) return cb(new Error("filetype"), false);
+      if (!isAllowed) return cb(Object.assign(new Error("filetype"), { filename: file.originalname }), false);
       return cb(null, true);
     },
   }).array("files", req.method === "POST" ? MAX_UPLOAD_FILES : 1);
@@ -202,7 +202,7 @@ function fileUploadHandler(req: Request, res: Response, next: NextFunction) {
         errMsg = conductorErrors.err61;
       }
       if (err.message === "filetype") {
-        errMsg = conductorErrors.err2;
+        errMsg = `File "${err.filename}" has a type that Assets does not support. Remove it or upload it inside a ZIP file. No files in this request were uploaded.`;
       }
       return res.status(400).send({
         err: true,

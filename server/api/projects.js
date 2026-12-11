@@ -1014,7 +1014,7 @@ async function updateProject(req, res) {
     if (req.body.license) {
       updateObj.license = req.body.license;
     }
-    if (req.body.notes && req.body.notes !== project.notes) {
+    if (Object.hasOwn(req.body, 'notes') && req.body.notes !== project.notes) {
       updateObj.notes = req.body.notes;
     }
     if (req.body.hasOwnProperty('rdmpReqRemix') && req.body.rdmpReqRemix !== project.rdmpReqRemix) {
@@ -3936,11 +3936,6 @@ function validateLicense(license){
  */
 const validate = (method) => {
   switch (method) {
-    case 'createProject':
-      return [
-          body('title', conductorErrors.err1).exists().isString().isLength({ min: 1 }),
-          body('visibility', conductorErrors.err1).exists().custom(validateVisibility),
-      ]
     case 'deleteProject':
       return [
           param('projectID', conductorErrors.err1).exists().isString().isLength({ min: 10, max: 10 })
@@ -3983,11 +3978,6 @@ const validate = (method) => {
           body('sourceLastModifiedDate', conductorErrors.err1).optional({ checkFalsy: true }).isString().toDate(),
           body('sourceLanguage', conductorErrors.err1).optional({ checkFalsy: true }).isString().isLength({ min: 2, max: 2 }),
       ]
-    case 'getProject':
-      return [
-          query('projectID', conductorErrors.err1).exists().isString().isLength({ min: 10, max: 10 }),
-          query('include', conductorErrors.err1).optional({ checkFalsy: true }).isArray()
-      ]
     case 'getProjectBatchUpdateJobs':
       return [
         param('projectID', conductorErrors.err1).exists().isString().isLength({ min: 10, max: 10 })
@@ -4003,12 +3993,6 @@ const validate = (method) => {
       return [
           param('projectID', conductorErrors.err1).exists().isString().isLength({ min: 10, max: 10 }),
           body('uuid', conductorErrors.err1).exists().isString().isUUID()
-      ]
-    case 'getProjectTeam':
-      return [
-          param('projectID', conductorErrors.err1).exists().isLength({ min: 10, max: 10 }),
-          query('combine', conductorErrors.err1).optional({ checkFalsy: true }).isBoolean().toBoolean(),
-          query('excludeCurrent', conductorErrors.err1).optional({ checkFalsy: true }).isBoolean().toBoolean(),
       ]
     case 'changeMemberRole':
       return [

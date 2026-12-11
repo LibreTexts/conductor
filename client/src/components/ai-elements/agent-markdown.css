@@ -1,0 +1,25 @@
+/* Wide tables scroll within their message, including the compact voice bubble. */
+.agent-markdown-table {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  margin: 0.75em 0;
+}
+.agent-markdown-table:focus-visible {
+  outline: 2px solid var(--color-primary, #397bbd);
+  outline-offset: 2px;
+}
+.agent-markdown-table table {
+  width: 100%;
+  font-size: inherit;
+}
+.agent-markdown-table th,
+.agent-markdown-table td {
+  min-width: 7rem;
+  max-width: 24rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+.agent-markdown-table th { text-transform: none; }
