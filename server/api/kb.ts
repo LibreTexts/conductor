@@ -1,3 +1,4 @@
+import { attachmentBetaEnabled } from "../util/agentAttachments.js";
 import logger from "../logger.js";
 import { z } from "zod";
 import {
@@ -41,7 +42,9 @@ import {
 import { assembleUrl } from "../util/helpers.js";
 import { addHeadingIds } from "../util/kb-headings.js";
 import { sanitizeRichHtml } from "../util/sanitize-html.js";
-import { DEFAULT_AGENT_VOICE, resolveAgentVoice, synthesizeAgentSpeech } from "../util/agentSpeech.js";
+import { AGENT_SPEECH_MODEL, DEFAULT_AGENT_VOICE, resolveAgentVoice, synthesizeAgentSpeech } from "../util/agentSpeech.js";
+import { recordAgentUsageEvent } from "./services/agent-usage.js";
+import { extractRealtimeUsage, extractTranscriptionUsage } from "../util/agentPricing.js";
 import axios from "axios";
 import FormData from "form-data";
 import projectFilesAPI from "./projectfiles.js";
@@ -50,6 +53,7 @@ import dotenv from "dotenv";
 import { qdrantService } from './services/qdrant.js';
 import { agentService } from "./services/agent.js";
 import { mcpNetworkManager } from "../mcp/index.js";
+import { ToolNetworkUnavailableError } from "../mcp/network-unavailable.js";
 
 function getEnvKey(name: string): string | undefined {
   dotenv.config({ override: true });
@@ -1375,8 +1379,11 @@ async function agentQueryLangGraph(
     req.query?.stream === "true" ||
     String(req.headers.accept || "").includes("text/event-stream");
 
+  const controller = new AbortController();
+  const disconnect = () => { if (!res.writableEnded) controller.abort(); };
+  res.once("close", disconnect);
   try {
-    const { query, sessionId, screenContext } = req.body;
+    const { query, sessionId, screenContext, attachments } = req.body;
     const userId = req.user?.decoded?.uuid;
     const userCookie = req.headers.cookie;
 
@@ -1421,7 +1428,10 @@ async function agentQueryLangGraph(
         (traceEvent) => {
           sendSse(traceEvent);
         },
-        screenContext
+        screenContext,
+        undefined,
+        attachments,
+        controller.signal
       );
 
       // Strip tokenUsage from the instructor-facing widget payload (stored in DB for SuperAdmin /insights only)
@@ -1441,7 +1451,10 @@ async function agentQueryLangGraph(
       userId,
       userCookie,
       undefined,
-      screenContext
+      screenContext,
+      undefined,
+      attachments,
+      controller.signal
     );
 
     const { tokenUsage: _omitTokens, ...publicResponse } = response;
@@ -1450,35 +1463,53 @@ async function agentQueryLangGraph(
       ...publicResponse,
     });
   } catch (error) {
+    if (controller.signal.aborted) return;
     logger.error({ err: error }, "LangGraph agent query error");
     logger.error({ err: error }, "agentQueryLangGraph failed");
+    const contextLimit = (error as any)?.code === "BENNY_CONTEXT_LIMIT";
     if (wantsStream && res.headersSent) {
       if (!res.writableEnded) {
         res.write(
           `data: ${JSON.stringify({
             type: "error",
             err: true,
-            errMsg: "Failed to run agent query.",
+            code: contextLimit ? "BENNY_CONTEXT_LIMIT" : "AGENT_QUERY_FAILED",
+            errMsg: contextLimit ? "This request is too large. Please split it into smaller requests." : "Failed to run agent query.",
           })}\n\n`
         );
         res.end();
       }
       return;
     }
+    if (contextLimit) return res.status(400).send({ err: true, code: "BENNY_CONTEXT_LIMIT", errMsg: "Please split this request into smaller messages." });
     return conductor500Err(res);
+  } finally {
+    res.off("close", disconnect);
   }
 }
 
 async function resolveAgentApprovalHandler(req: Request, res: Response) {
+  let stream = false;
+  const send = (payload: unknown) => { if (!res.destroyed && !res.writableEnded) res.write(`data: ${JSON.stringify(payload)}\n\n`); };
   try {
+    stream = req.query?.stream === "true";
     const userId = (req as any).user?.decoded?.uuid;
     if (!userId) return res.status(401).send({ err: true, errMsg: "Sign in to respond to this approval." });
-    const result = await agentService.resolveApproval(req.params.approvalId, req.body.approved, userId, req.headers.cookie);
+    if (stream) {
+      res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+      res.setHeader("Cache-Control", "no-cache, no-transform");
+      res.setHeader("X-Accel-Buffering", "no");
+      res.flushHeaders();
+    }
+    const result = await agentService.resolveApproval(req.params.approvalId, req.body.approved, userId, req.headers.cookie, stream ? send : undefined);
     const { tokenUsage: _omitTokens, ...publicResult } = result;
+    if (stream) { send({ type: "done", err: false, ...publicResult }); return res.end(); }
     return res.send({ err: false, ...publicResult });
   } catch (error: any) {
     logger.warn({ err: error }, "Agent approval could not be resolved");
-    return res.status(409).send({ err: true, errMsg: "This approval is unavailable or already being handled. Refresh the conversation to check its status." });
+    const payload = { err: true, errMsg: "This approval is unavailable or already being handled. Refresh the conversation to check its status." };
+    if (stream && res.headersSent) { send({ type: "error", ...payload }); return res.end(); }
+    return res.status(409).send(payload);
   }
 }
 
@@ -1486,10 +1517,14 @@ async function getAgentCapabilitiesHandler(_req: Request, res: Response) {
   try {
     await mcpNetworkManager.ensureSynced();
     const screen = mcpNetworkManager.isLocalToolEnabled("read_current_screen");
-    res.send({ err: false, screenSharing: { enabled: screen.enabled } });
+    res.send({ err: false, screenSharing: { enabled: screen.enabled }, attachments: { enabled: attachmentBetaEnabled(), beta: true } });
   } catch (error) {
+    if (error instanceof ToolNetworkUnavailableError) {
+      res.setHeader("Retry-After", String(error.retryAfterSeconds));
+      return res.status(503).send({ err: true, code: error.code, errMsg: error.message, screenSharing: { enabled: false }, attachments: { enabled: false, beta: true } });
+    }
     logger.error({ err: error }, "getAgentCapabilitiesHandler failed");
-    res.status(503).send({ err: true, screenSharing: { enabled: false } });
+    res.status(503).send({ err: true, screenSharing: { enabled: false }, attachments: { enabled: false, beta: true } });
   }
 }
 
@@ -1502,13 +1537,19 @@ async function getAgentNetworkHandler(_req: Request, res: Response) {
     });
   } catch (error) {
     logger.error({ err: error }, "getAgentNetworkHandler failed");
+    if (sendNetworkUnavailable(error, res)) return;
     return conductor500Err(res);
   }
 }
 
-async function getAgentAnalyticsHandler(_req: Request, res: Response) {
+async function getAgentAnalyticsHandler(req: Request, res: Response) {
+  const userId = req.query.userId;
+  const sessionId = req.query.sessionId;
+  if ([userId, sessionId].some(value => value !== undefined && (typeof value !== "string" || !value.trim() || value.length > 160))) {
+    return res.status(400).send({ err: true, errMsg: "Invalid user or session ID." });
+  }
   try {
-    const analytics = await agentService.getAllAnalytics();
+    const analytics = await agentService.getAllAnalytics(userId as string | undefined, sessionId as string | undefined);
     return res.send({
       err: false,
       ...analytics,
@@ -1535,6 +1576,7 @@ async function toggleAgentNetworkServerHandler(
     });
   } catch (error) {
     logger.error({ err: error }, "toggleAgentNetworkServerHandler failed");
+    if (sendNetworkUnavailable(error, res)) return;
     return conductor500Err(res);
   }
 }
@@ -1552,8 +1594,16 @@ async function toggleAgentNetworkToolHandler(
     });
   } catch (error) {
     logger.error({ err: error }, "toggleAgentNetworkToolHandler failed");
+    if (sendNetworkUnavailable(error, res)) return;
     return conductor500Err(res);
   }
+}
+
+function sendNetworkUnavailable(error: unknown, res: Response): boolean {
+  if (!(error instanceof ToolNetworkUnavailableError)) return false;
+  res.setHeader("Retry-After", String(error.retryAfterSeconds));
+  res.status(503).send({ err: true, code: error.code, errMsg: error.message });
+  return true;
 }
 
 function agentAudioUploadHandler(req: Request, res: Response, next: NextFunction) {
@@ -1616,6 +1666,12 @@ async function agentTranscribeAudio(req: Request & { file?: Express.Multer.File 
       body: { ...transcriptionRequest, languages: ["en"] },
     });
 
+    const userId = (req as any).user?.decoded?.uuid;
+    void recordAgentUsageEvent(
+      { userId },
+      extractTranscriptionUsage(result, "gpt-transcribe")
+    );
+
     const transcriptionText = result.text?.trim() || "";
     logger.info({ characters: transcriptionText.length }, "gpt-transcribe completed");
 
@@ -1668,11 +1724,18 @@ async function agentSpeakText(
       });
     }
 
+    const userId = req.user?.decoded?.uuid;
     const audioBuffer = await synthesizeAgentSpeech(openai, {
       text: cleanText,
       voice,
       styleInstructions: activeInstructions,
       signal: controller.signal,
+      onUsage: (usage) => {
+        void recordAgentUsageEvent(
+          { userId },
+          extractRealtimeUsage(usage, AGENT_SPEECH_MODEL)
+        );
+      },
     });
 
     if (controller.signal.aborted) return;

@@ -198,3 +198,21 @@ describe("separate effect classification and write alignment", () => {
     assert.equal(midConfidenceMatch.stage, "alignment");
   });
 });
+
+// This reproduces the clarification loop: many lookups previously displaced
+// the original multi-step request and the user's exact-name answer.
+it("retains clarification dialogue separately from a tool-heavy turn", () => {
+  const dialogue = [
+    { role: "human", content: "Rename the same project to a sample text NOW, then post Yo in the hi thread." },
+    { role: "ai", content: "Should the title include NOW?" },
+    { role: "human", content: "a sample text NOW" },
+    { role: "ai", content: "Post Yo afterward in hi?" },
+    { role: "human", content: "sure pls do it" },
+  ];
+  const results = Array.from({ length: 20 }, (_, i) => ({ role: "tool", name: "invoke_tools", content: JSON.stringify({ tool_results: [{ query_response: JSON.stringify({ lookup: i, projectID: "verified-project" }) }] }) }));
+  const body = buildDecisionRequest([action], { user_request: "sure pls do it", conversation: [...dialogue, ...results] }, "alignment");
+  const evidence = (body.input[2].content[0] as any).data.evidence;
+  assert.deepEqual(evidence.conversation.filter((m: any) => m.role !== "tool"), dialogue);
+  assert.equal(evidence.conversation.filter((m: any) => m.role === "tool").length, 6);
+  assert.equal(evidence.conversation.at(-1).content.tool_results[0].query_response.lookup, 19);
+});

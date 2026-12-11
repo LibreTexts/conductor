@@ -1,17 +1,24 @@
+import InstructorSearch from "./InstructorSearch";
+import { AgentChecklist } from "../../../components/ai-elements/agent-checklist";
+import { ChainOfThought } from "../../../components/ai-elements/benny-execution";
+import BennyAccessControl, { BennySuspensionBanner, type BennyAccess } from "./BennyAccessControl";
+import BennyBilling from "./BennyBilling";
 import InsightsAssistant from "./InsightsAssistant";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Redirect } from "react-router-dom";
 import {
   Avatar,
   Badge,
   Button,
   Card,
+  Collapsible,
   Divider,
   Heading,
   IconButton,
   Input,
   Link,
   Modal,
+  Pagination,
   Spinner,
   Stack,
   Text,
@@ -50,8 +57,8 @@ import {
   IconUsers,
   IconX,
 } from "@tabler/icons-react";
-import ReactMarkdown from "react-markdown";
-import api from "../../../api";
+import { AgentMarkdown } from "../../../components/ai-elements/agent-markdown";
+import api, { type AgentChecklist as Checklist } from "../../../api";
 import { useTypedSelector } from "../../../state/hooks";
 import { useNotifications } from "../../../context/NotificationContext";
 import "../../../utils/ChatBot.css";
@@ -70,6 +77,15 @@ interface NetworkTool {
   input_schema: Record<string, any>;
   enabled: boolean;
   effectiveEnabled: boolean;
+  betaPaused?: boolean;
+  unavailableReason?: string;
+}
+
+function toolAvailability(tool: NetworkTool) {
+  if (tool.betaPaused) return { label: "Beta paused", variant: "warning" as const, border: "border-slate-200", reason: tool.unavailableReason || "This beta feature is temporarily disabled." };
+  if (tool.effectiveEnabled) return { label: "Connected", variant: "success" as const, border: "border-slate-200 hover:border-primary/40", reason: "" };
+  if (!tool.enabled) return { label: "Disconnected", variant: "danger" as const, border: "border-red-200", reason: tool.unavailableReason || "" };
+  return { label: "Unavailable", variant: "warning" as const, border: "border-amber-200", reason: tool.unavailableReason || "This tool is enabled, but its parent connection or feature is unavailable." };
 }
 
 interface NetworkServer {
@@ -106,7 +122,22 @@ type SelectedNode =
   | { kind: "tools"; serverName: McpServerName }
   | null;
 
+interface SurfaceCostBreakdown {
+  chatUsd: number;
+  decisionsUsd: number;
+  voiceTranscribeUsd: number;
+  voiceSpeakUsd: number;
+  embeddingUsd: number;
+  chatCalls: number;
+  decisionsCalls: number;
+  voiceTranscribeCalls: number;
+  voiceSpeakCalls: number;
+  embeddingCalls: number;
+  transcriptionSeconds: number;
+}
+
 interface AnalyticsSummary {
+  hasMoreSessions: boolean;
   totalSessions: number;
   activeSessions: number;
   deletedSessions: number;
@@ -117,9 +148,24 @@ interface AnalyticsSummary {
   uniqueInstructors: number;
   helpfulCount: number;
   unhelpfulCount: number;
+  pricingVersion?: string;
+  monthStartUtc?: string;
+  trackedCostUsd?: number;
+  monthTrackedCostUsd?: number;
+  monthTokens?: number;
+  monthEventCount?: number;
+  trackedEventCount?: number;
+  unpricedEventCount?: number;
+  totalCachedInputTokens?: number;
+  totalCacheWriteTokens?: number;
+  totalTrackedInputTokens?: number;
+  costBreakdown?: SurfaceCostBreakdown;
 }
 
 interface AnalyticsInstructor {
+  canManageAccess: boolean;
+  bennyAccess?: BennyAccess;
+  promptsLast24h: number;
   userId: string;
   name: string;
   email: string;
@@ -134,6 +180,15 @@ interface AnalyticsInstructor {
   helpfulCount: number;
   unhelpfulCount: number;
   lastActiveAt: string;
+  trackedCostUsd?: number;
+  monthTrackedCostUsd?: number;
+  monthTokens?: number;
+  monthEventCount?: number;
+  trackedEventCount?: number;
+  unpricedEventCount?: number;
+  cachedInputTokens?: number;
+  cacheWriteTokens?: number;
+  costBreakdown?: SurfaceCostBreakdown;
 }
 
 interface AnalyticsSession {
@@ -149,11 +204,18 @@ interface AnalyticsSession {
   totalTokens: number;
   promptTokens: number;
   completionTokens: number;
+  trackedCostUsd?: number;
+  trackedEventCount?: number;
+  unpricedEventCount?: number;
+  cachedInputTokens?: number;
+  cacheWriteTokens?: number;
+  costBreakdown?: SurfaceCostBreakdown;
   helpfulCount: number;
   unhelpfulCount: number;
   createdAt: string;
   updatedAt: string;
   messages: Array<{
+    checklist?: Checklist;
     role: "user" | "agent";
     content: string;
     feedback?: "up" | "down" | null;
@@ -162,6 +224,10 @@ interface AnalyticsSession {
       promptTokens: number;
       completionTokens: number;
       totalTokens: number;
+      cachedTokens?: number;
+      cacheWriteTokens?: number;
+      costUsd?: number;
+      model?: string;
     };
     steps?: Array<{
       stepNumber: number;
@@ -183,6 +249,18 @@ interface AnalyticsSession {
   }>;
 }
 
+function formatTrackedUsd(amount: number): string {
+  if (!Number.isFinite(amount) || amount <= 0) return "$0.00";
+  const maxDigits = amount < 0.01 ? 6 : amount < 1 ? 4 : 2;
+  const minDigits = amount < 0.01 ? 4 : 2;
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: minDigits,
+    maximumFractionDigits: maxDigits,
+  }).format(amount);
+}
+
 const InsightsInformationNetwork: React.FC = () => {
   const isSuperAdmin = useTypedSelector(
     (state) => state.user?.isSuperAdmin === true
@@ -193,6 +271,7 @@ const InsightsInformationNetwork: React.FC = () => {
   const [network, setNetwork] = useState<NetworkState | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [togglingKey, setTogglingKey] = useState<string | null>(null);
+  const toggleInFlight = useRef(false);
   const [selectedNode, setSelectedNode] = useState<SelectedNode>({
     kind: "server",
     serverName: "Projects MCP",
@@ -212,6 +291,10 @@ const InsightsInformationNetwork: React.FC = () => {
   const [analyticsSummary, setAnalyticsSummary] =
     useState<AnalyticsSummary | null>(null);
   const [instructors, setInstructors] = useState<AnalyticsInstructor[]>([]);
+  const [sessionViewTruncated, setSessionViewTruncated] = useState(false);
+  const [instructorPage, setInstructorPage] = useState(1);
+  const [focusedInstructor, setFocusedInstructor] = useState<AnalyticsInstructor | null>(null);
+  const analyticsRequest = useRef(0);
   const [allSessions, setAllSessions] = useState<AnalyticsSession[]>([]);
   const [selectedInstructorId, setSelectedInstructorId] = useState<
     string | null
@@ -223,12 +306,6 @@ const InsightsInformationNetwork: React.FC = () => {
   const [sessionStatusFilter, setSessionStatusFilter] = useState<
     "all" | "active" | "deleted"
   >("all");
-  const [expandedTranscriptTraces, setExpandedTranscriptTraces] = useState<
-    Record<string, boolean>
-  >({});
-  const [expandedTranscriptSteps, setExpandedTranscriptSteps] = useState<
-    Record<string, boolean>
-  >({});
 
   useEffect(() => {
     if (!isSuperAdmin) return;
@@ -252,7 +329,7 @@ const InsightsInformationNetwork: React.FC = () => {
       console.error("Failed to load Information Network:", err);
       addNotification({
         type: "error",
-        message: "Failed to load Benny Information Network.",
+        message: (err as any)?.response?.data?.errMsg || "Failed to load Benny Information Network.",
       });
     } finally {
       setLoading(false);
@@ -260,11 +337,17 @@ const InsightsInformationNetwork: React.FC = () => {
   };
 
   const fetchAnalytics = async () => {
+    const requestId = ++analyticsRequest.current;
     setAnalyticsLoading(true);
     try {
       const res = await api.getAgentAnalytics();
+      if (requestId !== analyticsRequest.current) return;
       if (!res.err) {
+        setFocusedInstructor(null);
+        setSelectedInstructorId(null);
+        setInstructorPage(1);
         setAnalyticsSummary(res.summary);
+        setSessionViewTruncated(res.summary.hasMoreSessions);
         setInstructors(res.instructors || []);
         const sess = res.sessions || [];
         setAllSessions(sess);
@@ -275,7 +358,30 @@ const InsightsInformationNetwork: React.FC = () => {
     } catch (err) {
       console.error("Failed to load Agent Analytics:", err);
     } finally {
-      setAnalyticsLoading(false);
+      if (requestId === analyticsRequest.current) setAnalyticsLoading(false);
+    }
+  };
+
+  const openInstructor = async (userId: string, sessionId?: string) => {
+    const requestId = ++analyticsRequest.current;
+    setAnalyticsLoading(true);
+    try {
+      const res = await api.getAgentAnalytics(userId, sessionId);
+      if (requestId !== analyticsRequest.current) return;
+      if (res.err) throw new Error("Could not load this instructor.");
+      const instructor = res.instructors.find(item => item.userId === userId);
+      if (!instructor) throw new Error("No recorded activity found for this instructor.");
+      setFocusedInstructor(instructor);
+      setSelectedInstructorId(userId);
+      setAllSessions(res.sessions);
+      setSessionViewTruncated(res.summary.hasMoreSessions);
+      setSelectedSessionId(sessionId || res.sessions[0]?.sessionId || null);
+      setSessionSearch("");
+      setSessionStatusFilter("all");
+    } catch (err) {
+      if (requestId === analyticsRequest.current) addNotification({ type: "error", message: err instanceof Error ? err.message : "Could not load this instructor." });
+    } finally {
+      if (requestId === analyticsRequest.current) setAnalyticsLoading(false);
     }
   };
 
@@ -283,6 +389,8 @@ const InsightsInformationNetwork: React.FC = () => {
     serverName: McpServerName,
     nextEnabled: boolean
   ) => {
+    if (toggleInFlight.current) return;
+    toggleInFlight.current = true;
     setTogglingKey(`server:${serverName}`);
     try {
       const res = await api.toggleAgentNetworkServer(serverName, nextEnabled);
@@ -300,14 +408,17 @@ const InsightsInformationNetwork: React.FC = () => {
     } catch (err) {
       addNotification({
         type: "error",
-        message: `Failed to update ${serverName} connection.`,
+        message: (err as any)?.response?.data?.errMsg || `Failed to update ${serverName} connection.`,
       });
     } finally {
+      toggleInFlight.current = false;
       setTogglingKey(null);
     }
   };
 
   const handleToggleTool = async (toolName: string, nextEnabled: boolean) => {
+    if (toggleInFlight.current) return;
+    toggleInFlight.current = true;
     setTogglingKey(`tool:${toolName}`);
     try {
       const res = await api.toggleAgentNetworkTool(toolName, nextEnabled);
@@ -333,9 +444,10 @@ const InsightsInformationNetwork: React.FC = () => {
     } catch (err) {
       addNotification({
         type: "error",
-        message: `Failed to update tool '${toolName}'.`,
+        message: (err as any)?.response?.data?.errMsg || `Failed to update tool '${toolName}'.`,
       });
     } finally {
+      toggleInFlight.current = false;
       setTogglingKey(null);
     }
   };
@@ -1012,7 +1124,7 @@ const InsightsInformationNetwork: React.FC = () => {
 
             {/* Bottom-Left Floating Zoom Controls */}
             <div className="absolute bottom-4 left-4 flex flex-col gap-2">
-              <button
+              <Button variant="ghost" size="sm"
                 type="button"
                 onClick={() =>
                   setZoom((z) => Math.min(1.25, Number((z + 0.1).toFixed(2))))
@@ -1021,8 +1133,8 @@ const InsightsInformationNetwork: React.FC = () => {
                 className="flex h-9 w-9 items-center justify-center rounded-full border border-primary/40 bg-white text-primary shadow-sm transition-transform hover:scale-105 hover:border-primary"
               >
                 <IconPlus size={17} />
-              </button>
-              <button
+              </Button>
+              <Button variant="ghost" size="sm"
                 type="button"
                 onClick={() =>
                   setZoom((z) => Math.max(0.75, Number((z - 0.1).toFixed(2))))
@@ -1031,7 +1143,7 @@ const InsightsInformationNetwork: React.FC = () => {
                 className="flex h-9 w-9 items-center justify-center rounded-full border border-primary/40 bg-white text-primary shadow-sm transition-transform hover:scale-105 hover:border-primary"
               >
                 <IconMinus size={17} />
-              </button>
+              </Button>
             </div>
           </div>
         </div>
@@ -1222,14 +1334,13 @@ const InsightsInformationNetwork: React.FC = () => {
                       expandedDescriptions[tool.name]
                     );
                     const isToolBusy = togglingKey === `tool:${tool.name}`;
+                    const availability = toolAvailability(tool);
 
                     return (
                       <div
                         key={tool.id}
                         className={`rounded-xl border bg-white p-3 transition-colors ${
-                          tool.effectiveEnabled
-                            ? "border-slate-200 hover:border-primary/40"
-                            : "border-red-200"
+                          availability.border
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
@@ -1241,32 +1352,32 @@ const InsightsInformationNetwork: React.FC = () => {
                             size="sm"
                           />
 
-                          <button
+                          <Button variant="ghost" size="sm"
                             type="button"
-                            disabled={isToolBusy}
+                            disabled={isToolBusy || tool.betaPaused}
                             onClick={() =>
                               handleToggleTool(tool.name, !tool.enabled)
                             }
                             title={
-                              tool.enabled
+                              tool.betaPaused ? availability.reason : tool.enabled
                                 ? "Click to disconnect this tool"
                                 : "Click to reconnect this tool"
                             }
                             className="cursor-pointer border-0 bg-transparent p-0 disabled:opacity-50"
                           >
                             <Badge
-                              label={tool.enabled ? "Connected" : "Cut"}
-                              variant={tool.enabled ? "success" : "danger"}
+                              label={availability.label}
+                              variant={availability.variant}
                               size="sm"
                               icon={
-                                tool.enabled ? (
+                                tool.effectiveEnabled ? (
                                   <IconPlugConnected size={13} />
                                 ) : (
                                   <IconPlugConnectedX size={13} />
                                 )
                               }
                             />
-                          </button>
+                          </Button>
                         </div>
 
                         <div className="mt-2">
@@ -1278,6 +1389,7 @@ const InsightsInformationNetwork: React.FC = () => {
                           >
                             {tool.name}
                           </Text>
+                          {availability.reason && <p className="m-0! mt-1! text-xs text-slate-500">{availability.reason}</p>}
                           <Text
                             as="div"
                             size="xs"
@@ -1288,60 +1400,26 @@ const InsightsInformationNetwork: React.FC = () => {
                           </Text>
                         </div>
 
-                        <p
-                          onClick={() =>
-                            setExpandedDescriptions((prev) => ({
-                              ...prev,
-                              [tool.name]: !prev[tool.name],
-                            }))
-                          }
-                          title="Click to expand/collapse description"
-                          className={`m-0 mt-2 cursor-pointer whitespace-pre-line text-xs leading-relaxed text-slate-600 ${
-                            isDescExpanded ? "" : "line-clamp-2"
-                          }`}
-                        >
-                          {tool.description}
-                        </p>
+                        <Collapsible open={isDescExpanded} onOpenChange={open => setExpandedDescriptions(previous => ({ ...previous, [tool.name]: open }))} className="mt-2">
+                          <Collapsible.Trigger className="text-left text-xs text-slate-600" aria-label={`Tool description: ${tool.name}`}>
+                            {isDescExpanded ? "Hide description" : <span className="line-clamp-2 whitespace-pre-line">{tool.description}</span>}
+                          </Collapsible.Trigger>
+                          <Collapsible.Content><p className="m-0 whitespace-pre-line text-xs leading-relaxed text-slate-600">{tool.description}</p></Collapsible.Content>
+                        </Collapsible>
 
-                        {/* Bottom Action Row: Inline Schema Toggle + Davis Button Expand Popup Modal */}
-                        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 pt-1">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setExpandedToolSchema(
-                                isSchemaOpen ? null : tool.name
-                              )
-                            }
-                            className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
-                          >
-                            {isSchemaOpen ? (
-                              <>
-                                <IconChevronUp size={12} />
-                                <span>Hide inline schema</span>
-                              </>
-                            ) : (
-                              <>
-                                <IconChevronDown size={12} />
-                                <span>Inspect input_schema</span>
-                              </>
-                            )}
-                          </button>
-
-                          <IconButton
-                            size="sm"
-                            variant="ghost"
-                            aria-label="Expand tool details"
-                            className="!h-7 !w-7 text-slate-500 hover:text-primary"
-                            icon={<IconMaximize size={15} />}
-                            onClick={() => setModalTool(tool)}
-                          />
-                        </div>
-
-                        {isSchemaOpen && (
-                          <pre className="benny-insights-scroll benny-schema-pre mt-2 max-h-40 overflow-y-auto rounded-lg bg-slate-900 p-2.5 text-slate-100">
-                            {JSON.stringify(tool.input_schema, null, 2)}
-                          </pre>
-                        )}
+                        <Collapsible open={isSchemaOpen} onOpenChange={open => setExpandedToolSchema(open ? tool.name : null)}>
+                          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 pt-1">
+                            <Collapsible.Trigger className="inline-flex items-center gap-1 text-[11px] font-medium text-primary">
+                              {isSchemaOpen ? <IconChevronUp size={12} /> : <IconChevronDown size={12} />}
+                              {isSchemaOpen ? "Hide inline schema" : "Inspect input_schema"}
+                            </Collapsible.Trigger>
+                            <IconButton iconClassName="items-center justify-center [&>svg]:shrink-0" size="sm" variant="ghost" aria-label="Expand tool details"
+                              icon={<IconMaximize size={15} />} onClick={() => setModalTool(tool)} />
+                          </div>
+                          <Collapsible.Content>
+                            <pre className="benny-insights-scroll benny-schema-pre mt-2 max-h-40 overflow-y-auto rounded-lg bg-slate-900 p-2.5 text-slate-100">{JSON.stringify(tool.input_schema, null, 2)}</pre>
+                          </Collapsible.Content>
+                        </Collapsible>
                       </div>
                     );
                   })}
@@ -1372,7 +1450,7 @@ const InsightsInformationNetwork: React.FC = () => {
             const matchUser =
               s.userName.toLowerCase().includes(q) ||
               s.userEmail.toLowerCase().includes(q);
-            const matchId = s.sessionId.toLowerCase().includes(q);
+            const matchId = s.sessionId.toLowerCase().includes(q) || s.userId.toLowerCase().includes(q);
             const matchMsg = s.messages.some((m) =>
               m.content.toLowerCase().includes(q)
             );
@@ -1427,7 +1505,135 @@ const InsightsInformationNetwork: React.FC = () => {
               </Button>
             </div>
 
+            {analyticsSummary?.hasMoreSessions && <p role="status" className="mb-4 text-sm text-amber-800">Overall session totals and recent-prompt counts cover the 200 most recently active sessions. Recorded spending covers the complete usage ledger. Search can find users and session IDs beyond this list.</p>}
+            <Collapsible className="mb-4">
+              <Collapsible.Trigger className="davis-disclosure-trigger">Provider billing details (optional)</Collapsible.Trigger>
+              <Collapsible.Content><BennyBilling refresh={analyticsLoading} /></Collapsible.Content>
+            </Collapsible>
+
+            {/* Exact-Rate Per-Request Tracked Spend Summary (All Surfaces) */}
+            <Card
+              variant="outline"
+              padding="md"
+              className="mb-6 border-slate-200 bg-white shadow-xs"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <Text weight="semibold">
+                    Tracked Benny spend · All users · Month to date (UTC)
+                  </Text>
+                  {(analyticsSummary?.trackedEventCount || 0) > 0 ? (
+                    <>
+                      <div className="my-1.5 flex flex-wrap items-baseline gap-3">
+                        <span
+                          className="text-2xl font-bold text-slate-900"
+                          title={`Calculated tracked this month (UTC): $${(analyticsSummary?.monthTrackedCostUsd || 0).toFixed(8)} USD`}
+                        >
+                          {formatTrackedUsd(
+                            analyticsSummary?.monthTrackedCostUsd || 0
+                          )}
+                        </span>
+                        <span className="text-xs font-medium text-slate-500">
+                          this month (UTC) · {(analyticsSummary?.monthTokens || 0).toLocaleString()} tokens · {analyticsSummary?.monthEventCount || 0} calls
+                        </span>
+                        <span className="text-xs text-slate-400">•</span>
+                        <span
+                          className="text-sm font-semibold text-slate-700"
+                          title={`Calculated tracked all-time: $${(analyticsSummary?.trackedCostUsd || 0).toFixed(8)} USD`}
+                        >
+                          {formatTrackedUsd(
+                            analyticsSummary?.trackedCostUsd || 0
+                          )}{" "}
+                          all tracked time
+                        </span>
+                      </div>
+                      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                        <span>All recorded activity:</span>
+                        <span className="rounded-md bg-slate-100 px-2 py-0.5 font-medium">
+                          Chat (gpt-6.1-sol):{" "}
+                          <strong>
+                            {formatTrackedUsd(
+                              analyticsSummary?.costBreakdown?.chatUsd || 0
+                            )}
+                          </strong>{" "}
+                          ({analyticsSummary?.costBreakdown?.chatCalls || 0})
+                        </span>
+                        <span className="rounded-md bg-slate-100 px-2 py-0.5 font-medium">
+                          Decisions (gpt-6-luna):{" "}
+                          <strong>
+                            {formatTrackedUsd(
+                              analyticsSummary?.costBreakdown?.decisionsUsd || 0
+                            )}
+                          </strong>{" "}
+                          ({analyticsSummary?.costBreakdown?.decisionsCalls || 0})
+                        </span>
+                        <span className="rounded-md bg-slate-100 px-2 py-0.5 font-medium">
+                          Voice STT (gpt-transcribe):{" "}
+                          <strong>
+                            {formatTrackedUsd(
+                              analyticsSummary?.costBreakdown
+                                ?.voiceTranscribeUsd || 0
+                            )}
+                          </strong>{" "}
+                          ({analyticsSummary?.costBreakdown?.voiceTranscribeCalls || 0})
+                        </span>
+                        <span className="rounded-md bg-slate-100 px-2 py-0.5 font-medium">
+                          Voice TTS (gpt-realtime-2.1-mini):{" "}
+                          <strong>
+                            {formatTrackedUsd(
+                              analyticsSummary?.costBreakdown?.voiceSpeakUsd || 0
+                            )}
+                          </strong>{" "}
+                          ({analyticsSummary?.costBreakdown?.voiceSpeakCalls || 0})
+                        </span>
+                        <span className="rounded-md bg-slate-100 px-2 py-0.5 font-medium">
+                          Embeddings:{" "}
+                          <strong>
+                            {formatTrackedUsd(
+                              analyticsSummary?.costBreakdown?.embeddingUsd || 0
+                            )}
+                          </strong>{" "}
+                          ({analyticsSummary?.costBreakdown?.embeddingCalls || 0})
+                        </span>
+                        {(analyticsSummary?.totalTrackedInputTokens || 0) > 0 && (
+                          <span className="rounded-md bg-emerald-50 px-2 py-0.5 font-medium text-emerald-800">
+                            Prompt cache hit:{" "}
+                            <strong>
+                              {Math.round(
+                                ((analyticsSummary?.totalCachedInputTokens || 0) /
+                                  (analyticsSummary?.totalTrackedInputTokens ||
+                                    1)) *
+                                  100
+                              )}
+                              %
+                            </strong>
+                          </span>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <p className="my-1.5 text-sm text-slate-600">
+                      No cost-tracked calls recorded yet. New chat, Decisions
+                      review, voice (STT/TTS), and embedding calls will record
+                      model &amp; cache-rate costs automatically;
+                      pre-tracking legacy sessions remain token-only.
+                    </p>
+                  )}
+                  <Text size="xs" color="muted" className="mt-2 block">
+                    Computed per API call from provider-reported input, cached
+                    input, cache-write, output, audio token, and duration usage
+                    (rate table {analyticsSummary?.pricingVersion || "2026-12-08"}).
+                    {" "}Calculated costs, not a final invoice. The monthly window starts on the 1st at 00:00 UTC and ends now. Each user has a $10 monthly limit across all sessions; a request already running may finish.
+                    {(analyticsSummary?.unpricedEventCount || 0) > 0
+                      ? ` ${analyticsSummary?.unpricedEventCount} call(s) used an unpriced model and were excluded from dollar sums.`
+                      : ""}
+                  </Text>
+                </div>
+              </div>
+            </Card>
+
             {/* 4 Summary KPI Stat Cards */}
+            <p className="mb-3 text-sm text-slate-500">All users · Recorded session history</p>
             <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
               <Card
                 variant="outline"
@@ -1568,20 +1774,22 @@ const InsightsInformationNetwork: React.FC = () => {
                   <Button
                     size="sm"
                     variant="secondary"
-                    onClick={() => setSelectedInstructorId(null)}
+                    onClick={() => void fetchAnalytics()}
                   >
                     Show All Instructors ({instructors.length})
                   </Button>
                 )}
               </div>
 
-              {instructors.length === 0 ? (
+              <InstructorSearch disabled={analyticsLoading} onSelect={user => void openInstructor(user.userId, user.matchedSessionId)} />
+              {analyticsLoading && <Text size="sm" color="muted">Loading usage…</Text>}
+              {instructors.length === 0 && !focusedInstructor ? (
                 <div className="py-6 text-center text-sm text-slate-500">
                   No instructor agent sessions recorded yet.
                 </div>
               ) : (
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-                  {instructors.map((inst) => {
+                  {(focusedInstructor ? [focusedInstructor] : instructors.slice((instructorPage - 1) * 9, instructorPage * 9)).map((inst) => {
                     const isSelected = selectedInstructorId === inst.userId;
                     const pct = Math.min(
                       100,
@@ -1596,17 +1804,14 @@ const InsightsInformationNetwork: React.FC = () => {
                     return (
                       <div
                         key={inst.userId}
-                        onClick={() =>
-                          setSelectedInstructorId((prev) =>
-                            prev === inst.userId ? null : inst.userId
-                          )
-                        }
+                        onClick={() => { if (!analyticsLoading && selectedInstructorId !== inst.userId) void openInstructor(inst.userId); }}
                         className={`cursor-pointer rounded-xl border p-3.5 transition-all ${
                           isSelected
                             ? "border-primary bg-primary-50/40 ring-2 ring-primary/20"
                             : "border-slate-200 bg-slate-50/50 hover:border-primary/50 hover:bg-white"
                         }`}
                       >
+                        <BennySuspensionBanner access={inst.bennyAccess} />
                         <div className="flex items-start justify-between gap-3">
                           <div className="flex min-w-0 items-center gap-2.5">
                             <Avatar
@@ -1624,13 +1829,104 @@ const InsightsInformationNetwork: React.FC = () => {
                             </div>
                           </div>
 
-                          <Badge
-                            label={`${inst.totalTokens.toLocaleString()} tokens`}
-                            variant="primary"
-                            size="sm"
-                          />
+                          <div className="flex flex-col items-end gap-1">
+                            {(inst.trackedEventCount || 0) > 0 ? (
+                              <span
+                                title={`Calculated tracked all-time: $${(inst.trackedCostUsd || 0).toFixed(8)} USD • This month (UTC): $${(inst.monthTrackedCostUsd || 0).toFixed(8)} USD`}
+                              >
+                                <Badge
+                                  label={formatTrackedUsd(
+                                    inst.trackedCostUsd || 0
+                                  )}
+                                  variant="success"
+                                  size="sm"
+                                />
+                              </span>
+                            ) : (
+                              <Badge
+                                label="No tracked $ yet"
+                                variant="default"
+                                size="sm"
+                              />
+                            )}
+                            <Badge
+                              label={`${inst.totalTokens.toLocaleString()} tokens`}
+                              variant="primary"
+                              size="sm"
+                            />
+                          </div>
                         </div>
 
+                        {(inst.canManageAccess || (inst.trackedEventCount || 0) > 0) && (
+                          <div className="mt-2 rounded-lg border border-slate-200/80 bg-white px-2.5 py-1.5 text-[11px] text-slate-600">
+                            <div className="flex flex-wrap items-center justify-between gap-1 font-medium text-slate-700">
+                              <span>
+                                Month to date (UTC):{" "}
+                                <strong>
+                                  {formatTrackedUsd(
+                                    inst.monthTrackedCostUsd || 0
+                                  )}
+                                </strong>{" / $10"}
+                              </span>
+                              <span>
+                                {(inst.monthTokens || 0).toLocaleString()} tokens · {inst.monthEventCount || 0} tracked{" "}
+                                {inst.monthEventCount === 1
+                                  ? "call"
+                                  : "calls"}
+                              </span>
+                            </div>
+                            {inst.costBreakdown && (
+                              <div className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-[10.5px] text-slate-500">
+                                <span>All recorded activity:</span>
+                                {inst.costBreakdown.chatCalls > 0 && (
+                                  <span>
+                                    Chat:{" "}
+                                    {formatTrackedUsd(
+                                      inst.costBreakdown.chatUsd
+                                    )}
+                                  </span>
+                                )}
+                                {inst.costBreakdown.decisionsCalls > 0 && (
+                                  <span>
+                                    Decisions:{" "}
+                                    {formatTrackedUsd(
+                                      inst.costBreakdown.decisionsUsd
+                                    )}
+                                  </span>
+                                )}
+                                {(inst.costBreakdown.voiceTranscribeCalls > 0 ||
+                                  inst.costBreakdown.voiceSpeakCalls > 0) && (
+                                  <span>
+                                    Voice:{" "}
+                                    {formatTrackedUsd(
+                                      inst.costBreakdown.voiceTranscribeUsd +
+                                        inst.costBreakdown.voiceSpeakUsd
+                                    )}
+                                  </span>
+                                )}
+                                {inst.costBreakdown.embeddingCalls > 0 && (
+                                  <span>
+                                    Embed:{" "}
+                                    {formatTrackedUsd(
+                                      inst.costBreakdown.embeddingUsd
+                                    )}
+                                  </span>
+                                )}
+                                {(inst.cachedInputTokens || 0) > 0 && (
+                                  <span className="text-emerald-700">
+                                    Cached:{" "}
+                                    {(
+                                      inst.cachedInputTokens || 0
+                                    ).toLocaleString()}{" "}
+                                    tok
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        <p className="mt-5! mb-2! text-sm text-slate-600"><strong>{inst.promptsLast24h ?? 0}</strong> recorded prompts in the last 24 hours</p>
                         {/* Token Usage Share Bar */}
                         <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
                           <div
@@ -1655,7 +1951,7 @@ const InsightsInformationNetwork: React.FC = () => {
                           </span>
                         </div>
 
-                        <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500">
+                        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-slate-500">
                           <span>
                             Prompt: {inst.promptTokens.toLocaleString()} • Out:{" "}
                             {inst.completionTokens.toLocaleString()}
@@ -1667,17 +1963,27 @@ const InsightsInformationNetwork: React.FC = () => {
                               {
                                 month: "short",
                                 day: "numeric",
+                                year: "numeric",
                               }
                             )}
                           </span>
                         </div>
+                        {inst.canManageAccess ? <BennyAccessControl
+                          userId={inst.userId} name={inst.name} access={inst.bennyAccess}
+                          onChange={access => { setInstructors(previous => previous.map(item => item.userId === inst.userId ? { ...item, bennyAccess: access } : item)); setFocusedInstructor(previous => previous?.userId === inst.userId ? { ...previous, bennyAccess: access } : previous); }}
+                        /> : <p className="mt-3 text-xs text-slate-500">No linked account; access cannot be changed.</p>}
                       </div>
                     );
                   })}
                 </div>
               )}
+              {!focusedInstructor && instructors.length > 9 && <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                <Text size="sm" color="muted">Showing {(instructorPage - 1) * 9 + 1}–{Math.min(instructorPage * 9, instructors.length)} of {instructors.length} instructors</Text>
+                <Pagination page={instructorPage} totalPages={Math.ceil(instructors.length / 9)} onChange={setInstructorPage} size="sm" />
+              </div>}
             </Card>
 
+            {sessionViewTruncated && <p role="status" className="mb-3 text-sm text-slate-500">This conversation view includes up to 200 sessions. Search by session ID above to open an older session.</p>}
             {/* Split-Pane Session List & Full Conversation Transcript Inspector */}
             <div className="flex flex-col items-stretch gap-5 xl:flex-row">
               {/* Left Pane: Sessions List with Token Badges */}
@@ -1696,7 +2002,7 @@ const InsightsInformationNetwork: React.FC = () => {
                     </Heading>
                     <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 text-xs">
                       {(["all", "active", "deleted"] as const).map((tab) => (
-                        <button
+                        <Button variant="ghost" size="sm"
                           key={tab}
                           type="button"
                           onClick={() => setSessionStatusFilter(tab)}
@@ -1707,7 +2013,7 @@ const InsightsInformationNetwork: React.FC = () => {
                           }`}
                         >
                           {tab}
-                        </button>
+                        </Button>
                       ))}
                     </div>
                   </div>
@@ -1746,6 +2052,7 @@ const InsightsInformationNetwork: React.FC = () => {
                         ).toLocaleString(undefined, {
                           month: "short",
                           day: "numeric",
+                          year: "numeric",
                           hour: "numeric",
                           minute: "2-digit",
                         });
@@ -1764,19 +2071,30 @@ const InsightsInformationNetwork: React.FC = () => {
                               <p className="m-0 line-clamp-1 text-sm font-bold text-slate-900">
                                 {sess.title}
                               </p>
-                              {sess.totalTokens > 0 ? (
-                                <Badge
-                                  label={`${sess.totalTokens.toLocaleString()} tok`}
-                                  variant="primary"
-                                  size="sm"
-                                />
-                              ) : (
-                                <Badge
-                                  label="Legacy (untracked)"
-                                  variant="default"
-                                  size="sm"
-                                />
-                              )}
+                              <div className="flex flex-shrink-0 items-center gap-1">
+                                {(sess.trackedEventCount || 0) > 0 && (
+                                  <Badge
+                                    label={formatTrackedUsd(
+                                      sess.trackedCostUsd || 0
+                                    )}
+                                    variant="success"
+                                    size="sm"
+                                  />
+                                )}
+                                {sess.totalTokens > 0 ? (
+                                  <Badge
+                                    label={`${sess.totalTokens.toLocaleString()} tok`}
+                                    variant="primary"
+                                    size="sm"
+                                  />
+                                ) : (
+                                  <Badge
+                                    label="Legacy (untracked)"
+                                    variant="default"
+                                    size="sm"
+                                  />
+                                )}
+                              </div>
                             </div>
 
                             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
@@ -1916,6 +2234,24 @@ const InsightsInformationNetwork: React.FC = () => {
                                   tokens
                                 </span>
                               </div>
+                              {(activeSession.trackedEventCount || 0) > 0 && (
+                                <>
+                                  <div className="h-6 w-px bg-slate-200" />
+                                  <div
+                                    className="text-right"
+                                    title={`Calculated tracked session cost: $${(activeSession.trackedCostUsd || 0).toFixed(8)} USD`}
+                                  >
+                                    <span className="block text-[10px] font-semibold tracking-wider text-emerald-700 uppercase">
+                                      Tracked Cost
+                                    </span>
+                                    <span className="font-mono text-sm font-bold text-emerald-700">
+                                      {formatTrackedUsd(
+                                        activeSession.trackedCostUsd || 0
+                                      )}
+                                    </span>
+                                  </div>
+                                </>
+                              )}
                             </>
                           ) : (
                             <div className="text-right">
@@ -1934,9 +2270,6 @@ const InsightsInformationNetwork: React.FC = () => {
                       <ConversationScroll resetKey={activeSession.sessionId} className="benny-insights-scroll bg-slate-50/40 p-5" contentClassName="gap-4">
                         {activeSession.messages.map((msg, mIdx) => {
                           const isUser = msg.role === "user";
-                          const traceKey = `${activeSession.sessionId}_${mIdx}`;
-                          const isTraceOpen =
-                            expandedTranscriptTraces[traceKey] ?? true;
                           const steps = msg.steps || [];
                           const workedSec = msg.durationMs
                             ? Math.max(1, Math.round(msg.durationMs / 1000))
@@ -1958,7 +2291,7 @@ const InsightsInformationNetwork: React.FC = () => {
                               )}
 
                               <div
-                                className={`flex max-w-[82%] flex-col gap-1.5 ${
+                                className={`flex min-w-0 max-w-[82%] flex-col gap-1.5 ${
                                   isUser ? "items-end" : "items-start"
                                 }`}
                               >
@@ -1970,14 +2303,17 @@ const InsightsInformationNetwork: React.FC = () => {
                                       : "Benny Agent"}
                                   </span>
                                   {msg.timestamp && (
-                                    <span>
+                                    <time dateTime={msg.timestamp}>
                                       {new Date(
                                         msg.timestamp
-                                      ).toLocaleTimeString(undefined, {
+                                      ).toLocaleString(undefined, {
+                                        month: "short",
+                                        day: "numeric",
+                                        year: "numeric",
                                         hour: "numeric",
                                         minute: "2-digit",
                                       })}
-                                    </span>
+                                    </time>
                                   )}
                                   {!isUser &&
                                     (msg.tokenUsage &&
@@ -1988,7 +2324,15 @@ const InsightsInformationNetwork: React.FC = () => {
                                         {msg.tokenUsage.promptTokens.toLocaleString()}{" "}
                                         in /{" "}
                                         {msg.tokenUsage.completionTokens.toLocaleString()}{" "}
-                                        out)
+                                        out
+                                        {msg.tokenUsage.cachedTokens
+                                          ? ` • ${msg.tokenUsage.cachedTokens.toLocaleString()} cached`
+                                          : ""}
+                                        )
+                                        {typeof msg.tokenUsage.costUsd ===
+                                        "number"
+                                          ? ` • ${formatTrackedUsd(msg.tokenUsage.costUsd)}`
+                                          : ""}
                                       </span>
                                     ) : (
                                       <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-medium text-slate-500">
@@ -2008,240 +2352,14 @@ const InsightsInformationNetwork: React.FC = () => {
                                   )}
                                 </div>
 
-                                {/* Agent Execution Steps Trace */}
-                                {!isUser &&
-                                  (steps.length > 0 || workedSec) && (
-                                    <div className="w-full">
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setExpandedTranscriptTraces(
-                                            (prev) => ({
-                                              ...prev,
-                                              [traceKey]: !isTraceOpen,
-                                            })
-                                          )
-                                        }
-                                        className="flex items-center gap-2 rounded-lg px-2 py-1 text-xs text-slate-600 transition-colors hover:bg-slate-200/60"
-                                      >
-                                        <IconTool
-                                          size={13}
-                                          className="text-primary"
-                                        />
-                                        <span className="font-medium">
-                                          {workedSec
-                                            ? `Worked for ${workedSec}s`
-                                            : "Execution trace"}
-                                        </span>
-                                        {steps.length > 0 && (
-                                          <>
-                                            <span>•</span>
-                                            <span className="font-semibold text-primary">
-                                              Completed {steps.length}{" "}
-                                              {steps.length === 1
-                                                ? "step"
-                                                : "steps"}
-                                            </span>
-                                          </>
-                                        )}
-                                        {isTraceOpen ? (
-                                          <IconChevronDown size={13} />
-                                        ) : (
-                                          <IconChevronRight size={13} />
-                                        )}
-                                      </button>
+                                {!isUser && (steps.length > 0 || workedSec) && (
+                                  <ChainOfThought key={`${activeSession.sessionId}_${mIdx}`} steps={steps} durationMs={msg.durationMs} defaultExpanded />
+                                )}
 
-                                      {isTraceOpen && steps.length > 0 && (
-                                        <div className="mt-1 mb-1.5 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
-                                          {/* Summary Pill Bar of Navigator / Local / MCP Tools Used */}
-                                          <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-100 bg-slate-50/80 px-3 py-1.5">
-                                            <span className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-                                              Tools Invoked:
-                                            </span>
-                                            {Array.from(
-                                              new Set(
-                                                steps.map((st) =>
-                                                  st.toolType === "invoke_tools"
-                                                    ? `invoke_tools → ${
-                                                        st.toolName || ""
-                                                      }`
-                                                    : st.toolType
-                                                )
-                                              )
-                                            ).map((label) => (
-                                              <span
-                                                key={label}
-                                                className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-700"
-                                              >
-                                                {label}
-                                              </span>
-                                            ))}
-                                          </div>
-
-                                          <div className="divide-y divide-slate-100">
-                                            {steps.map((step, sIdx) => {
-                                              const sKey = `${traceKey}_${sIdx}`;
-                                              const isStepOpen = Boolean(
-                                                expandedTranscriptSteps[sKey]
-                                              );
-                                              const StepIcon =
-                                                step.toolType ===
-                                                "suggest_tools"
-                                                  ? IconCompass
-                                                  : step.toolType ===
-                                                    "get_tool_info"
-                                                  ? IconFileCode
-                                                  : step.toolType ===
-                                                    "get_current_user_info"
-                                                  ? IconUserCheck
-                                                  : step.toolType ===
-                                                    "read_current_screen"
-                                                  ? IconDeviceDesktop
-                                                  : IconBolt;
-
-                                              const harnessLabel =
-                                                step.toolType ===
-                                                "suggest_tools"
-                                                  ? "suggest_tools"
-                                                  : step.toolType ===
-                                                    "get_tool_info"
-                                                  ? "get_tool_info"
-                                                  : step.toolType ===
-                                                    "get_current_user_info"
-                                                  ? "local: get_current_user_info"
-                                                  : step.toolType ===
-                                                    "read_current_screen"
-                                                  ? "local: read_current_screen"
-                                                  : "invoke_tools";
-
-                                              return (
-                                                <div key={sKey}>
-                                                  <button
-                                                    type="button"
-                                                    onClick={() =>
-                                                      setExpandedTranscriptSteps(
-                                                        (prev) => ({
-                                                          ...prev,
-                                                          [sKey]: !prev[sKey],
-                                                        })
-                                                      )
-                                                    }
-                                                    className="flex w-full items-start justify-between gap-2 px-3 py-2.5 text-left text-xs hover:bg-slate-50"
-                                                  >
-                                                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                                                      <span className="mt-0.5 inline-flex h-5 w-5 flex-shrink-0 items-center justify-center rounded bg-primary-50 text-primary">
-                                                        <StepIcon size={12} />
-                                                      </span>
-                                                      <div className="min-w-0 flex-1">
-                                                        <div className="flex flex-wrap items-center gap-1.5">
-                                                          <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-indigo-700">
-                                                            {harnessLabel}
-                                                          </span>
-                                                          {step.toolName &&
-                                                            step.toolName !==
-                                                              step.toolType && (
-                                                              <span className="rounded bg-primary-50 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-primary">
-                                                                {step.toolName}
-                                                              </span>
-                                                            )}
-                                                          {step.serverName && (
-                                                            <Badge
-                                                              label={
-                                                                step.serverName
-                                                              }
-                                                              variant="default"
-                                                              size="sm"
-                                                            />
-                                                          )}
-                                                        </div>
-                                                        <p className="!m-0 mt-1 truncate text-[11.5px] text-slate-600">
-                                                          {step.title}
-                                                        </p>
-                                                      </div>
-                                                    </div>
-                                                    <div className="mt-0.5 flex flex-shrink-0 items-center gap-2 text-[11px] text-slate-400">
-                                                      {step.durationMs !==
-                                                        undefined && (
-                                                        <span>
-                                                          {step.durationMs}ms
-                                                        </span>
-                                                      )}
-                                                      {isStepOpen ? (
-                                                        <IconChevronDown
-                                                          size={13}
-                                                        />
-                                                      ) : (
-                                                        <IconChevronRight
-                                                          size={13}
-                                                        />
-                                                      )}
-                                                    </div>
-                                                  </button>
-
-                                                  {isStepOpen && (
-                                                    <div className="space-y-2 border-t border-slate-100 bg-slate-50 p-3">
-                                                      {step.input && (
-                                                        <div>
-                                                          <span className="mb-1 block text-[10px] font-semibold text-slate-400 uppercase">
-                                                            Inputs
-                                                          </span>
-                                                          <pre className="benny-trace-pre rounded-lg border border-slate-200 bg-white text-slate-700">
-                                                            {JSON.stringify(
-                                                              step.input,
-                                                              null,
-                                                              2
-                                                            )}
-                                                          </pre>
-                                                        </div>
-                                                      )}
-                                                      {step.outputPreview && (
-                                                        <div>
-                                                          <span className="mb-1 block text-[10px] font-semibold text-slate-400 uppercase">
-                                                            Output Preview
-                                                          </span>
-                                                          <pre className="benny-trace-pre rounded-lg border border-slate-200 bg-white text-slate-700">
-                                                            {step.outputPreview
-                                                              .trim()
-                                                              .startsWith("{")
-                                                              ? (() => {
-                                                                  try {
-                                                                    return JSON.stringify(
-                                                                      JSON.parse(
-                                                                        step.outputPreview
-                                                                      ),
-                                                                      null,
-                                                                      2
-                                                                    );
-                                                                  } catch {
-                                                                    return step.outputPreview
-                                                                      .replace(
-                                                                        /,\s*"/g,
-                                                                        ',\n  "'
-                                                                      )
-                                                                      .replace(
-                                                                        /\[\{/g,
-                                                                        "[\n  {"
-                                                                      );
-                                                                  }
-                                                                })()
-                                                              : step.outputPreview}
-                                                          </pre>
-                                                        </div>
-                                                      )}
-                                                    </div>
-                                                  )}
-                                                </div>
-                                              );
-                                            })}
-                                          </div>
-                                        </div>
-                                      )}
-                                    </div>
-                                  )}
-
+                                {!isUser && msg.checklist && <AgentChecklist checklist={msg.checklist} />}
                                 {/* Message Bubble */}
                                 <div
-                                  className={`rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                                  className={`min-w-0 max-w-full rounded-2xl px-4 py-3 text-sm leading-relaxed ${
                                     isUser
                                       ? "rounded-br-sm bg-primary text-white shadow-xs"
                                       : "rounded-bl-sm border border-slate-200 bg-white text-slate-800 shadow-xs"
@@ -2253,7 +2371,7 @@ const InsightsInformationNetwork: React.FC = () => {
                                     </p>
                                   ) : (
                                     <div className="benny-markdown max-w-none">
-                                      <ReactMarkdown
+                                      <AgentMarkdown
                                         components={{
                                           h1: ({ children }) => (
                                             <Heading
@@ -2319,7 +2437,7 @@ const InsightsInformationNetwork: React.FC = () => {
                                             /(^|\n)[ \t]*•[ \t]+/g,
                                             "$1- "
                                           )}
-                                      </ReactMarkdown>
+                                      </AgentMarkdown>
                                     </div>
                                   )}
                                 </div>
@@ -2361,13 +2479,13 @@ const InsightsInformationNetwork: React.FC = () => {
                   {modalTool.name}
                 </Modal.Title>
                 <Badge
-                  label={modalTool.enabled ? "Connected" : "Cut"}
-                  variant={modalTool.enabled ? "success" : "danger"}
+                  label={toolAvailability(modalTool).label}
+                  variant={toolAvailability(modalTool).variant}
                   size="sm"
                   dot
                 />
               </div>
-              <IconButton
+              <IconButton iconClassName="items-center justify-center [&>svg]:shrink-0"
                 variant="ghost"
                 size="sm"
                 aria-label="Close modal"
@@ -2456,12 +2574,14 @@ const InsightsInformationNetwork: React.FC = () => {
                   <IconPlugConnected size={16} />
                 )
               }
+              disabled={modalTool.betaPaused}
+              title={toolAvailability(modalTool).reason || undefined}
               loading={togglingKey === `tool:${modalTool.name}`}
               onClick={() =>
                 handleToggleTool(modalTool.name, !modalTool.enabled)
               }
             >
-              {modalTool.enabled ? "Cut Tool Connection" : "Reconnect Tool"}
+              {modalTool.betaPaused ? "Beta paused" : modalTool.enabled ? "Cut Tool Connection" : "Reconnect Tool"}
             </Button>
             <Button
               size="sm"

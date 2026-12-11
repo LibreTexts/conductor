@@ -1,3 +1,4 @@
+import { IconButton } from "@libretexts/davis-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { IconArrowDown } from "@tabler/icons-react";
 
@@ -63,9 +64,7 @@ export function ConversationScroll({ children, resetKey, followOutput = false, c
     <div ref={viewport} onScroll={updatePosition} className={`min-h-0 flex-1 overflow-y-auto ${className}`}>
       <div ref={content} className={`flex min-h-full flex-col ${contentClassName}`}>{children}</div>
     </div>
-    {showJump && <button type="button" aria-label="Jump to latest message" title="Jump to latest message" onClick={jump}
-      className="absolute bottom-3 left-1/2 z-10 flex h-9 w-9 -translate-x-1/2 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-md transition-colors hover:bg-slate-50 hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
-      <IconArrowDown size={18} aria-hidden="true" />
-    </button>}
+    {showJump && <IconButton variant="ghost" size="sm" type="button" aria-label="Jump to latest message" title="Jump to latest message" onClick={jump}
+      className="absolute bottom-3 left-1/2 z-10 flex h-9 w-9 -translate-x-1/2 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-md transition-colors hover:bg-slate-50 hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" icon={<IconArrowDown size={18} aria-hidden="true" />} />}
   </div>;
 }

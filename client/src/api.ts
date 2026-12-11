@@ -1,9 +1,47 @@
+import { readAgentStream, type AgentStreamCallbacks } from "./utils/agentStream";
+export interface AgentChecklist {
+  id: string; title: string;
+  items: Array<{ id: string; label: string; tool_name: string; server_name: string;
+    status: "pending" | "waiting_approval" | "waiting_change" | "running" | "completed" | "failed" | "uncertain" | "cancelled"; detail?: string }>;
+}
+export type AgentRunResponse = {
+      err: boolean;
+      approvalUpdates?: AgentApprovalUpdate[];
+      approval?: AgentApprovalCard;
+      checklist?: AgentChecklist;
+      attachmentAction?: AgentAttachmentAction;
+      response: string;
+      sources: Array<{
+        number: number;
+        title: string;
+        description: string;
+        slug?: string;
+        url: string;
+        relevanceScore?: number;
+        source: "kb" | "web";
+      }>;
+      steps?: Array<{
+        stepNumber: number;
+        toolType: string;
+        title: string;
+        serverName?: string;
+        toolName?: string;
+        input?: Record<string, any>;
+        outputPreview?: string;
+        durationMs?: number;
+        status: "completed" | "error";
+      }>;
+      durationMs?: number;
+      query: string;
+      timestamp: string;
+    };
 export interface AgentApprovalCard {
   id: string;
-  status: "pending" | "approved" | "rejected" | "expired" | "failed";
+  status: "pending" | "approved" | "rejected" | "expired" | "failed" | "superseded" | "moved";
   expiresAt: string;
   actions: Array<{ toolName: string; serverName: string; intent: string; parameters: Record<string, any> }>;
 }
+export interface AgentApprovalUpdate { approval: AgentApprovalCard; checklist?: AgentChecklist }
 
 import axios, { AxiosRequestConfig } from "axios";
 import type {
@@ -334,6 +372,10 @@ class API {
   }
 
   // ASSETS
+  async uploadAgentAttachments(actionId: string, parameters: Record<string, string>, files: FormData) {
+    return axios.post<ConductorBaseResponse>(`/agent/attachments/${encodeURIComponent(actionId)}`, files, { headers: { "Content-Type": "multipart/form-data" }, params: { parameters: JSON.stringify(parameters) } });
+  }
+
   async addProjectFile(
     projectID: string,
 
@@ -2956,6 +2998,7 @@ class API {
             role: "user" | "agent";
             content: string;
             approval?: AgentApprovalCard;
+      checklist?: AgentChecklist;
             feedback?: "up" | "down" | null;
             durationMs?: number;
             tokenUsage?: {
@@ -3025,7 +3068,14 @@ class API {
     return res.data;
   }
 
-  async resolveAgentApproval(approvalId: string, approved: boolean) {
+  async resolveAgentApproval(approvalId: string, approved: boolean, callbacks?: AgentStreamCallbacks) {
+    if (callbacks) {
+      const baseUrl = axios.defaults.baseURL || "/api/v1";
+      const response = await fetch(`${baseUrl}/agent/approval/${encodeURIComponent(approvalId)}?stream=true`, {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json", Accept: "text/event-stream", "X-Requested-With": "XMLHttpRequest" }, body: JSON.stringify({ approved }),
+      });
+      return readAgentStream<AgentRunResponse>(response, callbacks);
+    }
     const res = await axios.post(`/agent/approval/${encodeURIComponent(approvalId)}`, { approved }, { timeout: 120_000 });
     return res.data;
   }
@@ -3044,6 +3094,7 @@ class API {
     const res = await axios.post<
       {
         approval?: AgentApprovalCard;
+      checklist?: AgentChecklist;
         response: string;
         sources: Array<{
           number: number;
@@ -3085,6 +3136,8 @@ class API {
     query: string,
     sessionId: string,
     callbacks?: {
+      onApprovalUpdate?: (update: AgentApprovalUpdate) => void;
+      onChecklist?: (checklist: AgentChecklist) => void;
       onStatus?: (status: string) => void;
       onStep?: (step: {
         stepNumber: number;
@@ -3104,7 +3157,8 @@ class API {
       activeSection?: string;
       routeParams?: Record<string, string>;
       visibleText: string;
-    }
+    },
+    attachments?: AgentAttachment[]
   ) {
     const baseUrl = axios.defaults.baseURL || "/api/v1";
     const resp = await fetch(
@@ -3120,85 +3174,13 @@ class API {
         body: JSON.stringify({
           query,
           sessionId,
+          ...(attachments?.length ? { attachments } : {}),
           ...(screenContext ? { screenContext } : {}),
         }),
       }
     );
 
-    if (!resp.ok || !resp.body) {
-      throw new Error("The agent connection was interrupted. Reload the conversation to check its status; the request was not retried.");
-    }
-
-    const reader = resp.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let finalPayload: any = null;
-
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      const parts = buffer.split("\n\n");
-      buffer = parts.pop() || "";
-
-      for (const block of parts) {
-        const line = block
-          .split("\n")
-          .find((l) => l.startsWith("data: "));
-        if (!line) continue;
-
-        try {
-          const parsed = JSON.parse(line.slice(6));
-          if (parsed.type === "status" && parsed.status) {
-            callbacks?.onStatus?.(parsed.status);
-          } else if (parsed.type === "step" && parsed.step) {
-            callbacks?.onStep?.(parsed.step);
-          } else if (parsed.type === "done") {
-            finalPayload = parsed;
-          } else if (parsed.type === "error") {
-            throw new Error(parsed.errMsg || "Agent stream failed");
-          }
-        } catch (parseErr: any) {
-          if (parseErr?.message === "Agent stream failed") {
-            throw parseErr;
-          }
-        }
-      }
-    }
-
-    if (!finalPayload) {
-      throw new Error("The agent connection was interrupted. Reload the conversation to check its status; the request was not retried.");
-    }
-
-    return finalPayload as {
-      err: boolean;
-      approval?: AgentApprovalCard;
-      response: string;
-      sources: Array<{
-        number: number;
-        title: string;
-        description: string;
-        slug?: string;
-        url: string;
-        relevanceScore?: number;
-        source: "kb" | "web";
-      }>;
-      steps?: Array<{
-        stepNumber: number;
-        toolType: string;
-        title: string;
-        serverName?: string;
-        toolName?: string;
-        input?: Record<string, any>;
-        outputPreview?: string;
-        durationMs?: number;
-        status: "completed" | "error";
-      }>;
-      durationMs?: number;
-      query: string;
-      timestamp: string;
-    };
+    return readAgentStream<AgentRunResponse>(resp, callbacks);
   }
 
   /**
@@ -3248,7 +3230,7 @@ class API {
    * Fetch screen-sharing availability for verified instructors.
    */
   async getAgentCapabilities() {
-    const res = await axios.get<{ err: boolean; screenSharing: { enabled: boolean } }>(
+    const res = await axios.get<{ err: boolean; screenSharing: { enabled: boolean }; attachments?: { enabled: boolean; beta: boolean } }>(
       "/agent/capabilities", { timeout: 10_000 }
     );
     return res.data;
@@ -3261,14 +3243,22 @@ class API {
   async getInsightsEndpointStatus() {
     return (await axios.get("/agent/admin/endpoints")).data;
   }
-  async sendInsightsAgentMessage(message: string, sessionId?: string) {
-    return (await axios.post("/agent/admin/chat", { message, ...(sessionId ? { sessionId } : {}) }, { timeout: 180_000 })).data;
+  async sendInsightsAgentMessage(message: string, sessionId?: string, screenshots?: Array<{ name: string; dataUrl: string }>) {
+    return (await axios.post("/agent/admin/chat", { message, ...(sessionId ? { sessionId } : {}), ...(screenshots?.length ? { screenshots } : {}) }, { timeout: 180_000 })).data;
   }
   async decideInsightsTool(proposalId: string, approved: boolean) {
     return (await axios.post(`/agent/admin/proposals/${encodeURIComponent(proposalId)}/decision`, { approved }, { timeout: 60_000 })).data;
   }
   async reindexInsightsEndpoints() {
     return (await axios.post("/agent/admin/endpoints/reindex", {}, { timeout: 180_000 })).data;
+  }
+
+  async setBennyAccess(userId: string, suspended: boolean, reason: string) {
+    return (await axios.patch(`/agent/users/${encodeURIComponent(userId)}/access`, { suspended, reason })).data;
+  }
+
+  async getAgentBilling() {
+    return (await axios.get("/agent/billing", { timeout: 20000 })).data;
   }
 
   async getAgentNetwork() {
@@ -3304,6 +3294,8 @@ class API {
               input_schema: Record<string, any>;
               enabled: boolean;
               effectiveEnabled: boolean;
+              betaPaused?: boolean;
+              unavailableReason?: string;
             }>;
           };
           servers: Array<{
@@ -3325,6 +3317,8 @@ class API {
               input_schema: Record<string, any>;
               enabled: boolean;
               effectiveEnabled: boolean;
+              betaPaused?: boolean;
+              unavailableReason?: string;
             }>;
           }>;
         };
@@ -3363,10 +3357,16 @@ class API {
   /**
    * Fetch SuperAdmin Agent Usage, Token Spend & Conversation Analytics
    */
-  async getAgentAnalytics() {
+  async searchInsightsUsers(query: string) {
+    const res = await axios.get<{ err: boolean; errMsg?: string; users: Array<{ userId: string; name: string; email: string; matchedSessionId?: string }>; hasMore: boolean }>("/agent/admin/users/search", { params: { query } });
+    return res.data;
+  }
+
+  async getAgentAnalytics(userId?: string, sessionId?: string) {
     const res = await axios.get<
       {
         summary: {
+          hasMoreSessions: boolean;
           totalSessions: number;
           activeSessions: number;
           deletedSessions: number;
@@ -3379,6 +3379,9 @@ class API {
           unhelpfulCount: number;
         };
         instructors: Array<{
+          canManageAccess: boolean;
+          promptsLast24h: number;
+          bennyAccess?: { suspended: boolean; updatedAt?: string; updatedBy?: string; reason?: string };
           userId: string;
           name: string;
           email: string;
@@ -3412,6 +3415,7 @@ class API {
           createdAt: string;
           updatedAt: string;
           messages: Array<{
+            checklist?: AgentChecklist;
             role: "user" | "agent";
             content: string;
             feedback?: "up" | "down" | null;
@@ -3441,7 +3445,7 @@ class API {
           }>;
         }>;
       } & ConductorBaseResponse
-    >("/agent/analytics");
+    >("/agent/analytics", { params: { userId, sessionId } });
     return res.data;
   }
 
@@ -4640,3 +4644,6 @@ class API {
 }
 
 export default new API();
+
+export interface AgentAttachment { id: string; name: string; size: number; type: string }
+export interface AgentAttachmentAction { actionId: string; parameters: Record<string, string>; label: string; destination: { label: string; href: string }; fileField: string; attachments: AgentAttachment[] }

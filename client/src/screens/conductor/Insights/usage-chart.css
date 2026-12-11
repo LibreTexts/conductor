@@ -1,0 +1,23 @@
+.insights-usage-chart { width: 100%; min-width: 0; color: #334155; }
+.insights-usage-chart-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+.insights-usage-chart h3 { margin: 0 !important; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.insights-usage-chart p { margin: 6px 0 !important; font-size: 11px; line-height: 1.5; }
+.insights-usage-chart-total { display: flex; flex-direction: column; font-size: 11px; }
+.insights-usage-chart-total strong { color: #1e293b; font-size: 19px; }
+.insights-usage-chart-controls { display: flex; gap: 6px; margin-top: 12px; }
+.insights-usage-plot { display: block; width: 100%; height: auto; margin-top: 8px; border-radius: 6px; }
+.insights-usage-plot:focus-visible { outline: 2px solid #397fbc; outline-offset: 2px; }
+.insights-usage-plot text { fill: #475569; font-size: 14px; }
+.insights-usage-chart-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 11px; }
+.insights-usage-chart-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.insights-usage-chart-legend i { width: 18px; border-top: 2px solid #2d6fad; }
+.insights-usage-chart-legend i.projection { border-top: 2px dashed #b45309; }
+.insights-usage-chart-readout { display: flex; flex-direction: column; gap: 3px; margin: 10px 0; padding: 8px; border-radius: 6px; background: #f1f5f9; font-size: 12px; }
+.insights-usage-chart-readout span { font-size: 11px; }
+.insights-usage-chart-table { max-height: 240px; overflow: auto; margin-top: 8px; }
+.insights-usage-chart-table table { width: 100%; border-collapse: collapse; font-size: 11px; text-align: left; }
+.insights-usage-chart-table th, .insights-usage-chart-table td { padding: 6px; border-bottom: 1px solid #e2e8f0; white-space: nowrap; }
+.insights-usage-chart-warning { color: #92400e; }
+.insights-usage-chart-note { color: #64748b; }
+
+.insights-usage-chart-legend i.limit { border-top: 2px dashed #64748b; }

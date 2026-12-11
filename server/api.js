@@ -1,3 +1,6 @@
+import { resolveAttachmentTransport, requireAttachmentMultipart, requireAttachmentBeta } from "./api/agent-attachments.js";
+import { getAgentBilling } from "./api/services/agent-billing.js";
+import { requireBennyAccess, updateBennyAccess, accessInput } from "./api/agent-access.js";
 import * as insightsAdmin from "./api/insights-agent.js";
 import { registerApiRouter } from "./mcp/endpoint-inventory.js";
 import { captureLegacyValidatorSource } from "./mcp/endpoint-metadata.js";
@@ -178,6 +181,8 @@ router.use((req, res, next) => {
   // If we can't reliably determine the path, fall back to normal JSON parsing.
   if (!pathname) return globalJsonParser(req, res, next);
 
+  // Screenshot payloads are parsed after superadmin authorization.
+  if (pathname === "/agent/admin/chat" && req.method === "POST") return next();
   // Raw-body webhooks parse their own payload with express.raw at the route level.
   if (rawBodyPaths.includes(pathname)) return next();
   // Remixer writes are parsed after auth with a 2mb limit (see the /remixer route defs).
@@ -3760,6 +3765,7 @@ router
     authAPI.verifyRequest,
     authAPI.getUserAttributes,
     kbAPI.requireVerifiedInstructor,
+    requireBennyAccess,
     kbAPI.createSessionHandler
   );
 
@@ -3792,12 +3798,46 @@ router
     kbAPI.recordAgentMessageFeedbackHandler
   );
 
+// File bytes bypass the model. Each adapter retains its service's validation,
+// permissions and storage handler. Add other transports without changing chat.
+const attachmentTransports = {
+  project_assets: [
+    middleware.validateZod(ProjectFileValidators.addProjectFileSchema),
+    projectfilesAPI.fileUploadHandler,
+    projectfilesAPI.addProjectFile,
+  ],
+};
+router.route("/agent/attachments/:actionId").post(
+  authAPI.verifyRequest,
+  authAPI.getUserAttributes,
+  kbAPI.requireVerifiedInstructor,
+  requireBennyAccess,
+  requireAttachmentBeta,
+  requireAttachmentMultipart,
+  resolveAttachmentTransport,
+  (req, res, next) => {
+    const handlers = Object.hasOwn(attachmentTransports, req.params.actionId)
+      ? attachmentTransports[req.params.actionId] : undefined;
+    if (!handlers) return res.status(400).send({ err: true, errMsg: "File action not connected." });
+    let index = 0;
+    const run = err => {
+      if (err) return next(err);
+      const handler = handlers[index++];
+      if (!handler) return next();
+      try { Promise.resolve(handler(req, res, run)).catch(next); }
+      catch (error) { next(error); }
+    };
+    run();
+  }
+);
+
 router
   .route("/agent/query-langgraph")
   .post(
     authAPI.verifyRequest,
     authAPI.getUserAttributes,
     kbAPI.requireVerifiedInstructor,
+    requireBennyAccess,
     middleware.validateZod(kbValidators.AgentQueryLangGraphValidator),
     kbAPI.agentQueryLangGraph
   );
@@ -3808,6 +3848,7 @@ router
     authAPI.verifyRequest,
     authAPI.getUserAttributes,
     kbAPI.requireVerifiedInstructor,
+    requireBennyAccess,
     kbAPI.agentAudioUploadHandler,
     kbAPI.agentTranscribeAudio
   );
@@ -3818,6 +3859,7 @@ router
     authAPI.verifyRequest,
     authAPI.getUserAttributes,
     kbAPI.requireVerifiedInstructor,
+    requireBennyAccess,
     middleware.validateZod(kbValidators.AgentSpeakValidator),
     kbAPI.agentSpeakText
   );
@@ -3826,6 +3868,7 @@ router.route("/agent/approval/:approvalId").post(
   authAPI.verifyRequest,
   authAPI.getUserAttributes,
   kbAPI.requireVerifiedInstructor,
+  requireBennyAccess,
   middleware.validateZod(kbValidators.AgentApprovalValidator),
   kbAPI.resolveAgentApprovalHandler
 );
@@ -3836,6 +3879,7 @@ router
     authAPI.verifyRequest,
     authAPI.getUserAttributes,
     kbAPI.requireVerifiedInstructor,
+    requireBennyAccess,
     kbAPI.getAgentCapabilitiesHandler
   );
 
@@ -3844,7 +3888,7 @@ router
   .get(
     authAPI.verifyRequest,
     authAPI.getUserAttributes,
-    authAPI.checkHasRoleMiddleware("libretexts", "superadmin"),
+    authAPI.checkHasRoleMiddleware("libretexts", "superadmin", true),
     kbAPI.getAgentNetworkHandler
   );
 
@@ -3853,7 +3897,7 @@ router
   .get(
     authAPI.verifyRequest,
     authAPI.getUserAttributes,
-    authAPI.checkHasRoleMiddleware("libretexts", "superadmin"),
+    authAPI.checkHasRoleMiddleware("libretexts", "superadmin", true),
     kbAPI.getAgentAnalyticsHandler
   );
 
@@ -3862,7 +3906,7 @@ router
   .patch(
     authAPI.verifyRequest,
     authAPI.getUserAttributes,
-    authAPI.checkHasRoleMiddleware("libretexts", "superadmin"),
+    authAPI.checkHasRoleMiddleware("libretexts", "superadmin", true),
     middleware.validateZod(kbValidators.AgentToggleServerValidator),
     kbAPI.toggleAgentNetworkServerHandler
   );
@@ -3872,7 +3916,7 @@ router
   .patch(
     authAPI.verifyRequest,
     authAPI.getUserAttributes,
-    authAPI.checkHasRoleMiddleware("libretexts", "superadmin"),
+    authAPI.checkHasRoleMiddleware("libretexts", "superadmin", true),
     middleware.validateZod(kbValidators.AgentToggleToolValidator),
     kbAPI.toggleAgentNetworkToolHandler
   );
@@ -4387,12 +4431,25 @@ router.route("/reference/projects/:projectID").get(
 );
 
 
-const insightsAdminAuth = [authAPI.verifyRequest, authAPI.getUserAttributes, authAPI.checkHasRoleMiddleware("libretexts", "superadmin")];
+const insightsAdminAuth = [authAPI.verifyRequest, authAPI.getUserAttributes, authAPI.checkHasRoleMiddleware("libretexts", "superadmin", true)];
+router.route("/agent/admin/users/search").get(...insightsAdminAuth, middleware.validateZod(insightsAdmin.userSearchInput), insightsAdmin.searchUsers);
 router.route("/agent/admin/session").get(...insightsAdminAuth, middleware.validateZod(insightsAdmin.adminSessionInput), insightsAdmin.session);
-router.route("/agent/admin/chat").post(...insightsAdminAuth, middleware.validateZod(insightsAdmin.adminChatInput), insightsAdmin.chat);
+router.route("/agent/admin/chat").post(...insightsAdminAuth, express.json({ limit: "9mb" }), middleware.validateZod(insightsAdmin.adminChatInput), insightsAdmin.chat);
 router.route("/agent/admin/proposals/:proposalId/decision").post(...insightsAdminAuth, middleware.validateZod(insightsAdmin.adminDecisionInput), insightsAdmin.decision);
 router.route("/agent/admin/endpoints").get(...insightsAdminAuth, insightsAdmin.inventory);
 router.route("/agent/admin/endpoints/reindex").post(...insightsAdminAuth, insightsAdmin.reindex);
+
+
+router.route("/agent/users/:userId/access").patch(
+  authAPI.verifyRequest, authAPI.getUserAttributes,
+  authAPI.checkHasRoleMiddleware("libretexts", "superadmin", true),
+  middleware.validateZod(accessInput), updateBennyAccess
+);
+
+router.route("/agent/billing").get(...insightsAdminAuth, async (_req, res) => {
+  try { res.send({ err: false, billing: await getAgentBilling() }); }
+  catch { res.status(503).send({ err: true, errMsg: "Provider billing is temporarily unavailable." }); }
+});
 
 registerApiRouter(router);
 export default router;

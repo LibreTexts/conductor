@@ -1,12 +1,12 @@
-import { useEffect, useState } from "react";
-import { IconBolt, IconCheck, IconCompass, IconDeviceDesktop, IconFileCode, IconLoader2, IconShieldCheck, IconUserCheck, IconX } from "@tabler/icons-react";
+import { memo, useEffect, useState, type ReactNode } from "react";
+import { IconBolt, IconClock, IconHourglass, IconListCheck, IconCheck, IconCompass, IconDeviceDesktop, IconFileCode, IconLoader2, IconShieldCheck, IconUserCheck, IconX } from "@tabler/icons-react";
 import type { AgentApprovalCard } from "../../api";
-import { Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceIcon, TraceLine, TraceTitle } from "../ui/trace";
-import { Card } from "@libretexts/davis-react";
+import { Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceIcon, TraceLine, TraceTitle } from "@libretexts/davis-react";
+import { Button, Card, Collapsible } from "@libretexts/davis-react";
 import "./benny-execution.css";
+import { isPendingApproval, useApprovalClock } from "../../utils/approvalExpiry";
 
-// shadcn AI Elements patterns, adapted to Benny's existing events and approval API.
-// https://ui.shadcn.com/docs/ai-elements/radix/chain-of-thought
+// Davis presentation components consume Benny's existing execution and approval events.
 export interface ExecutionStep {
   stepNumber: number;
   toolType: string;
@@ -23,11 +23,11 @@ function formatOutput(raw: string) {
   catch { return raw; }
 }
 
-export function Tool({ step }: { step: ExecutionStep }) {
+export const Tool = memo(function Tool({ step }: { step: ExecutionStep }) {
   const Icon = step.status === "error" ? IconX : ({ suggest_tools: IconCompass, get_tool_info: IconFileCode,
-    read_current_screen: IconDeviceDesktop, get_current_user_info: IconUserCheck, review: IconShieldCheck }[step.toolType] || IconBolt);
+    create_checklist: IconListCheck, get_current_time: IconClock, wait: IconHourglass, read_current_screen: IconDeviceDesktop, get_current_user_info: IconUserCheck, review: IconShieldCheck }[step.toolType] || IconBolt);
   const label = ({ suggest_tools: "Discover", get_tool_info: "Schema", read_current_screen: "Screen",
-    get_current_user_info: "Session", review: "Review" }[step.toolType] || "Tool");
+    create_checklist: "Checklist", get_current_user_info: "Session", get_current_time: "Time", wait: "Wait", review: "Review" }[step.toolType] || "Tool");
   return (
     <TraceCollapsible>
       <TraceCollapsibleTrigger className="py-1" aria-label={`${label}: ${step.title}`}>
@@ -56,15 +56,26 @@ export function Tool({ step }: { step: ExecutionStep }) {
       </TraceCollapsibleContent>
     </TraceCollapsible>
   );
-}
+});
 
-export function ChainOfThought({ steps, durationMs, running = false, status, waiting = false }: {
-  steps: ExecutionStep[]; durationMs?: number; running?: boolean; status?: string; waiting?: boolean;
+export function ChainOfThought({ steps, durationMs, running = false, status, waiting = false, defaultExpanded }: {
+  steps: ExecutionStep[]; durationMs?: number; running?: boolean; status?: string; waiting?: boolean; defaultExpanded?: boolean;
 }) {
-  const [expanded, setExpanded] = useState<boolean>();
+  const [expanded, setExpanded] = useState<boolean | undefined>(defaultExpanded);
+  // Keep the ticking clock inside the live trace; do not render the entire
+  // transcript, Markdown, and composer once per second while waiting.
+  const [elapsedSec, setElapsedSec] = useState(0);
+  useEffect(() => {
+    if (!running) return;
+    const started = performance.now();
+    setElapsedSec(0);
+    const timer = window.setInterval(() => setElapsedSec(Math.floor((performance.now() - started) / 1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, [running]);
+  const liveSeconds = durationMs === undefined ? elapsedSec : Math.floor(durationMs / 1000);
   const open = expanded ?? running;
   const failed = steps.some(step => step.status === "error");
-  const label = running ? `Working${durationMs ? ` · ${Math.floor(durationMs / 1000)}s` : "…"}`
+  const label = running ? `Working${liveSeconds ? ` · ${liveSeconds}s` : "…"}`
     : waiting ? `Awaiting approval · ${steps.length} steps`
     : `${failed ? "Finished" : "Completed"} ${steps.length} ${steps.length === 1 ? "step" : "steps"}`;
   return (
@@ -72,7 +83,7 @@ export function ChainOfThought({ steps, durationMs, running = false, status, wai
       <TraceCollapsible open={open} onOpenChange={setExpanded}>
         <TraceCollapsibleTrigger className="py-1" aria-label={label}>
           <TraceLine status={running ? "running" : failed ? "error" : undefined}>
-            <TraceIcon>{running ? <IconLoader2 className="animate-spin motion-reduce:animate-none" /> : waiting ? <IconShieldCheck /> : failed ? <IconX /> : <IconCheck />}</TraceIcon>
+            <TraceIcon>{running ? <IconLoader2 className="benny-loading-spinner" /> : waiting ? <IconShieldCheck /> : failed ? <IconX /> : <IconCheck />}</TraceIcon>
             <TraceTitle className="font-medium">{label}</TraceTitle>
             {!running && durationMs !== undefined && <span className="shrink-0 text-xs tabular-nums">{Math.max(1, Math.round(durationMs / 1000))}s</span>}
           </TraceLine>
@@ -81,7 +92,7 @@ export function ChainOfThought({ steps, durationMs, running = false, status, wai
           <Trace>
             {steps.map((step, index) => <Tool key={`${step.stepNumber}-${index}`} step={step} />)}
             {!running && steps.length === 0 && <p className="text-xs">Answered without tool calls.</p>}
-            {running && <TraceLine status="running" role="status"><TraceIcon><IconLoader2 /></TraceIcon><TraceTitle className="whitespace-normal">{status || "Preparing response…"}</TraceTitle></TraceLine>}
+            {running && <TraceLine status="running" role="status"><TraceIcon><IconLoader2 className="benny-loading-spinner" /></TraceIcon><TraceTitle className="whitespace-normal">{status || "Preparing response…"}</TraceTitle></TraceLine>}
           </Trace>
         </TraceCollapsibleContent>
       </TraceCollapsible>
@@ -89,20 +100,18 @@ export function ChainOfThought({ steps, durationMs, running = false, status, wai
   );
 }
 
-export function Confirmation({ approval, busy, processing, error, onDecision }: {
+export function Confirmation({ approval, busy, processing, progress, error, onDecision, now: sharedNow }: {
   approval: AgentApprovalCard; busy: boolean; processing: boolean; error?: string | null;
+  progress?: string;
+  now?: number;
   onDecision: (id: string, approved: boolean) => void;
 }) {
-  const [now, setNow] = useState(Date.now());
+  const ownNow = useApprovalClock([approval]);
+  const now = sharedNow ?? ownNow;
   const expires = Date.parse(approval.expiresAt);
-  useEffect(() => {
-    if (approval.status !== "pending" || !Number.isFinite(expires)) return;
-    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, expires - Date.now()));
-    return () => window.clearTimeout(timer);
-  }, [approval.id, approval.status, expires]);
-  const expired = !Number.isFinite(expires) || expires <= now;
+  const expired = !isPendingApproval(approval, now);
   if (approval.status !== "pending") {
-    const labels = { approved: "Action approved", rejected: "Action cancelled", expired: "Approval expired", failed: "Action could not complete" };
+    const labels = { approved: "Action approved", rejected: "Action cancelled", expired: "Approval expired", failed: "Action could not complete", superseded: "Replaced by an updated request", moved: "Approval moved to a newer message" };
     return <div className="flex items-center gap-2 text-xs text-slate-500" role="status"><IconShieldCheck size={15} />{labels[approval.status]}</div>;
   }
   const actionLabel = (name: string) => {
@@ -113,25 +122,16 @@ export function Confirmation({ approval, busy, processing, error, onDecision }: 
   const title = approval.actions.length === 1 && firstAction
     ? `${actionLabel(firstAction.toolName)}?` : `Approve ${approval.actions.length} actions?`;
   return (
-    <div role="region" aria-label="Action approval" aria-busy={processing} className="w-full min-w-0">
-      <Card variant="outline" padding="none" className="benny-confirmation">
-        <div className="benny-confirmation-header">
-          <IconShieldCheck className="benny-confirmation-icon" aria-hidden="true" />
-          <div className="benny-confirmation-copy">
-            <div className="benny-confirmation-title">{title}</div>
-            <p className="benny-confirmation-description" title={firstAction?.intent}>
-              {expired ? "Approval expired. Submit a new request to continue."
-                : approval.actions.length === 1 ? firstAction?.intent : "Review the proposed changes before proceeding."}
-            </p>
-          </div>
-          <div className="benny-confirmation-actions">
-            <button type="button" disabled={busy} onClick={() => onDecision(approval.id, false)} className="benny-confirmation-deny">Deny</button>
-            <button type="button" disabled={busy || expired} onClick={() => onDecision(approval.id, true)} className="benny-confirmation-approve">{processing ? "Processing…" : "Approve"}</button>
-          </div>
-        </div>
-        <details className="benny-confirmation-details">
-          <summary><span aria-hidden="true">›</span> View details</summary>
-          <div className="benny-confirmation-detail-body">
+    <ActionDecisionCard
+      title={title}
+      description={processing ? <span role="status" aria-live="polite">{progress || "Processing…"}</span> : expired ? "Approval expired. Ask Benny to refresh this proposal."
+        : approval.actions.length === 1 ? firstAction?.intent : "Review the proposed changes before proceeding."}
+      processing={processing} error={error}
+      actions={<>
+        <Button type="button" disabled={busy} onClick={() => onDecision(approval.id, false)} variant="outline" size="sm">Deny</Button>
+        <Button type="button" disabled={busy || expired} onClick={() => onDecision(approval.id, true)} variant="primary" size="sm">{processing ? "Processing…" : "Approve"}</Button>
+      </>}
+      details={<>
             {approval.actions.map((action, index) => <div key={index} className="benny-confirmation-action">
               {approval.actions.length > 1 && <div className="benny-confirmation-title">{actionLabel(action.toolName)}</div>}
               <p className="benny-confirmation-full-intent">{action.intent}</p>
@@ -144,10 +144,31 @@ export function Confirmation({ approval, busy, processing, error, onDecision }: 
               </dl>
             </div>)}
             {Number.isFinite(expires) && <div className="benny-confirmation-expiry">Expires {new Date(expires).toLocaleTimeString()}.</div>}
-          </div>
-        </details>
-        {error && <p role="alert" className="benny-confirmation-error">{error}</p>}
-      </Card>
-    </div>
+      </>}
+    />
   );
+}
+
+// Shared Davis presentation; each action keeps its own authenticated transport.
+export function ActionDecisionCard({ title, description, actions, details, processing = false, error, label = "Action approval" }: {
+  title: string; description?: ReactNode; actions: ReactNode; details: ReactNode;
+  processing?: boolean; error?: string | null; label?: string;
+}) {
+  return <div role="region" aria-label={label} aria-busy={processing} className="w-full min-w-0">
+    <Card variant="outline" padding="none" className="benny-confirmation">
+      <div className="benny-confirmation-header">
+        <IconShieldCheck className="benny-confirmation-icon" aria-hidden="true" />
+        <div className="benny-confirmation-copy">
+          <div className="benny-confirmation-title">{title}</div>
+          <div className="benny-confirmation-description">{description}</div>
+        </div>
+        <div className="benny-confirmation-actions">{actions}</div>
+      </div>
+      <Collapsible className="benny-confirmation-details">
+        <Collapsible.Trigger className="davis-disclosure-trigger"><span aria-hidden="true">›</span> View details</Collapsible.Trigger>
+        <Collapsible.Content><div className="benny-confirmation-detail-body">{details}</div></Collapsible.Content>
+      </Collapsible>
+      {error && <p role="alert" className="benny-confirmation-error">{error}</p>}
+    </Card>
+  </div>;
 }

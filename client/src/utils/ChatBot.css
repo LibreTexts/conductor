@@ -107,6 +107,7 @@
   right: -4px;
   width: 26px;
   height: 26px;
+  padding: 0;
   border-radius: 9999px;
   background-color: #127bc4;
   color: #ffffff;
@@ -118,6 +119,13 @@
   cursor: pointer;
   z-index: 2;
   transition: transform 0.18s ease, background-color 0.18s ease;
+}
+
+.benny-mascot-mic-badge > span,
+.benny-inline-mic-btn > span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .benny-mascot-mic-badge:hover {

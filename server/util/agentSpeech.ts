@@ -1,4 +1,5 @@
 import type OpenAI from "openai";
+import type { RealtimeResponseUsage } from "openai/resources/realtime/realtime";
 import { OpenAIRealtimeWS } from "openai/realtime/ws";
 
 export const AGENT_SPEECH_MODEL = "gpt-realtime-2.1-mini";
@@ -37,6 +38,7 @@ export interface AgentSpeechOptions {
   styleInstructions?: string;
   signal?: AbortSignal;
   timeoutMs?: number;
+  onUsage?: (usage: RealtimeResponseUsage) => void;
 }
 
 export type SpeechConnection = Pick<OpenAIRealtimeWS, "on" | "send" | "close"> & {
@@ -132,6 +134,13 @@ export function synthesizeAgentSpeech(
     });
     realtime.on("response.done", (event) => {
       if (settled || phase !== "speaking") return;
+      if (event.response.usage) {
+        try {
+          options.onUsage?.(event.response.usage);
+        } catch {
+          // Usage reporting must never fail audio delivery.
+        }
+      }
       if (event.response.status !== "completed") {
         finish(new Error(`Speech generation ended with status: ${event.response.status}`));
       } else if (!bytes || bytes % 2 !== 0) {

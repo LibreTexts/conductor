@@ -1,3 +1,5 @@
+import type { AgentChecklist } from "../util/agentChecklist.js";
+import type { AgentAttachment } from "../util/agentAttachments.js";
 import type { ApprovalCard } from "../util/agentReview.js";
 // server/models/agenthistory.ts
 import { Schema, model, Document } from 'mongoose';
@@ -18,9 +20,15 @@ export interface AgentTokenUsageInterface {
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
+  cachedTokens?: number;
+  cacheWriteTokens?: number;
+  costUsd?: number;
+  model?: string;
 }
 
 export interface AgentMessageInterface {
+  checklist?: AgentChecklist;
+  attachments?: AgentAttachment[];
   role: 'user' | 'agent';
   content: string;
   timestamp: Date;
@@ -82,11 +90,13 @@ const AgentHistorySchema = new Schema<AgentHistoryInterface>(
           type: String,
           required: true,
         },
+        attachments: [{ _id: false, id: String, name: String, size: Number, type: { type: String } }],
         timestamp: {
           type: Date,
           default: Date.now,
         },
         approval: Schema.Types.Mixed,
+        checklist: Schema.Types.Mixed,
         confidence: Number,
         feedback: {
           type: String,
@@ -98,6 +108,10 @@ const AgentHistorySchema = new Schema<AgentHistoryInterface>(
           promptTokens: { type: Number, default: 0 },
           completionTokens: { type: Number, default: 0 },
           totalTokens: { type: Number, default: 0 },
+          cachedTokens: { type: Number, default: 0 },
+          cacheWriteTokens: { type: Number, default: 0 },
+          costUsd: { type: Number },
+          model: { type: String },
         },
         steps: [
           {

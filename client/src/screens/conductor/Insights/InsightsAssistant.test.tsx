@@ -1,3 +1,5 @@
+import { prepareInsightsScreenshot } from "./screenshots";
+vi.mock("./screenshots", () => ({ prepareInsightsScreenshot: vi.fn() }));
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import InsightsAssistant from "./InsightsAssistant";
@@ -20,7 +22,7 @@ afterEach(cleanup);
 
 it("offers endpoint discovery from an empty admin conversation", async () => {
   render(<InsightsAssistant onRegistered={vi.fn()} onClose={vi.fn()} />);
-  expect(await screen.findByText("Give Benny a new capability.")).toBeVisible();
+  expect(await screen.findByText("Explore Benny’s tools and spending.")).toBeVisible();
   expect(screen.getByText("Endpoint inventory")).toBeVisible();
   fireEvent.click(screen.getByText("Endpoint inventory"));
   expect(screen.getByText("Ready for tools")).toBeVisible();
@@ -35,7 +37,7 @@ it("shows the exact tool proposal and registers only after an explicit approval"
   const registered = vi.fn();
   const changed = vi.fn();
   render(<InsightsAssistant onRegistered={registered} onNetworkChanged={changed} onClose={vi.fn()} />);
-  await screen.findByText("Give Benny a new capability.");
+  await screen.findByText("Explore Benny’s tools and spending.");
   fireEvent.change(screen.getByRole("textbox", { name: "Message Insights assistant" }), { target: { value: "Create a book tool" } });
   fireEvent.click(screen.getByRole("button", { name: "Send to Insights assistant" }));
   expect(await screen.findByText("/commons/book", { selector: "code" })).toBeVisible();
@@ -151,4 +153,56 @@ it("opens the first pending task when restoring a partly reviewed stack", async 
   render(<InsightsAssistant onRegistered={vi.fn()} onClose={vi.fn()} />);
   expect(await screen.findByRole("group", { name: "Task 2 of 2" })).toBeVisible();
   expect(screen.getByText("1 pending")).toBeVisible();
+});
+
+it("refreshes inventory counts after syncing the endpoint catalog", async () => {
+  vi.mocked(api.reindexInsightsEndpoints).mockResolvedValue({ indexed: 496 });
+  render(<InsightsAssistant onRegistered={vi.fn()} onClose={vi.fn()} />);
+  await screen.findByText("Explore Benny’s tools and spending.");
+  vi.mocked(api.getInsightsEndpointStatus).mockResolvedValue({ total: 496, supported: 235, aiDraftable: 129, collection: "conductor_api_endpoints" });
+  fireEvent.click(screen.getByRole("button", { name: "Sync endpoint catalog" }));
+  await waitFor(() => expect(api.getInsightsEndpointStatus).toHaveBeenCalledTimes(2));
+  fireEvent.click(screen.getByRole("button", { name: /Endpoint inventory/ }));
+  expect(await screen.findByText("235")).toBeVisible();
+  expect(screen.getByText("129")).toBeVisible();
+  expect(api.reindexInsightsEndpoints).toHaveBeenCalledOnce();
+});
+
+it("pastes a screenshot, previews it, and sends an image-only request", async () => {
+  const shot = { name: "screen.png", dataUrl: "data:image/jpeg;base64,dGVzdA==" };
+  vi.mocked(prepareInsightsScreenshot).mockResolvedValue(shot);
+  vi.mocked(api.sendInsightsAgentMessage).mockResolvedValue({ sessionId: "session", message: { role: "assistant", content: "I can see the screenshot." } });
+  render(<InsightsAssistant onRegistered={vi.fn()} onClose={vi.fn()} />);
+  await screen.findByText("Explore Benny’s tools and spending.");
+  const file = new File(["screenshot"], "screen.png", { type: "image/png" });
+  fireEvent.paste(screen.getByRole("textbox", { name: "Message Insights assistant" }), { clipboardData: { items: [{ kind: "file", type: "image/png", getAsFile: () => file }], getData: () => "" } });
+  expect(await screen.findByAltText("Screenshot preview: screen.png")).toBeVisible();
+  expect(api.sendInsightsAgentMessage).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Send to Insights assistant" }));
+  await screen.findByText("I can see the screenshot.");
+  expect(api.sendInsightsAgentMessage).toHaveBeenCalledWith("", undefined, [shot]);
+  expect(screen.queryByAltText("Screenshot preview: screen.png")).not.toBeInTheDocument();
+});
+it("allows removing a screenshot and restores it after a failed send", async () => {
+  const shot = { name: "screen.png", dataUrl: "data:image/jpeg;base64,dGVzdA==" };
+  vi.mocked(prepareInsightsScreenshot).mockResolvedValue(shot);
+  vi.mocked(api.sendInsightsAgentMessage).mockRejectedValue(new Error("Connection lost"));
+  render(<InsightsAssistant onRegistered={vi.fn()} onClose={vi.fn()} />);
+  await screen.findByText("Explore Benny’s tools and spending.");
+  fireEvent.change(screen.getByLabelText("Choose screenshots"), { target: { files: [new File(["test"], "screen.png", { type: "image/png" })] } });
+  await screen.findByAltText("Screenshot preview: screen.png");
+  fireEvent.click(screen.getByRole("button", { name: "Send to Insights assistant" }));
+  await screen.findByText("Connection lost");
+  expect(screen.getByAltText("Screenshot preview: screen.png")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Remove screenshot 1" }));
+  expect(screen.getByRole("button", { name: "Send to Insights assistant" })).toBeDisabled();
+});
+it("keeps normal text paste unchanged and rejects more than three screenshots", async () => {
+  render(<InsightsAssistant onRegistered={vi.fn()} onClose={vi.fn()} />);
+  await screen.findByText("Explore Benny’s tools and spending.");
+  fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { items: [{ kind: "string", type: "text/plain" }], getData: () => "hello" } });
+  expect(prepareInsightsScreenshot).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("Choose screenshots"), { target: { files: Array(4).fill(new File(["test"], "screen.png", { type: "image/png" })) } });
+  expect(await screen.findByRole("alert")).toHaveTextContent("up to three");
+  expect(prepareInsightsScreenshot).not.toHaveBeenCalled();
 });

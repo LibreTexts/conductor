@@ -1,6 +1,10 @@
+import { createChecklistSchema, CHECKLIST_DESCRIPTION } from "../util/agentChecklist.js";
+import { currentTimeSchema, waitSchema, CURRENT_TIME_DESCRIPTION, WAIT_DESCRIPTION } from "../util/agentTime.js";
+import { attachmentBetaEnabled, isAttachmentTool, ATTACHMENT_BETA_DISABLED_MESSAGE, prepareAttachmentActionSchema } from "../util/agentAttachments.js";
 import { InsightsAgentProposal } from "../models/insightsagent.js";
 import McpToolRegistration from "../models/mcptoolregistration.js";
 import { scrollAll } from "./endpoint-search.js";
+import { isConnectionFailure, ToolNetworkUnavailableError } from "./network-unavailable.js";
 import { findEndpoint } from "./endpoint-inventory.js";
 import { materializeTool, validateDraft } from "./registry-definition.js";
 import { parseHttpToolInput } from "./http-input.js";
@@ -46,6 +50,12 @@ export const LOCAL_TOOLS_SERVER: McpServerDefinition = {
 };
 
 export const LOCAL_TOOLS_CATALOG: McpToolDefinition[] = [
+  defineMcpTool({ name: "create_checklist", server_name: "Local Tools", description: CHECKLIST_DESCRIPTION, execution_type: "local_session", method: "LOCAL", route: "session://checklist", zodSchema: createChecklistSchema, is_local_tool: true }),
+  defineMcpTool({ name: "get_current_time", server_name: "Local Tools", description: CURRENT_TIME_DESCRIPTION, execution_type: "local_session", method: "LOCAL", route: "session://current_time", zodSchema: currentTimeSchema, is_local_tool: true }),
+  defineMcpTool({ name: "wait", server_name: "Local Tools", description: WAIT_DESCRIPTION, execution_type: "local_session", method: "LOCAL", route: "session://wait", zodSchema: waitSchema, is_local_tool: true }),
+  defineMcpTool({ name: "search_conversation_memory", server_name: "Local Tools", description: "Search historical messages in the current user's conversation. No cross-user access or embeddings.", execution_type: "local_session", method: "LOCAL", route: "session://memory", zodSchema: z.object({ query: z.string().min(1).max(300), limit: z.number().int().min(1).max(4).default(4), startIndex: z.number().int().min(0).optional() }), is_local_tool: true }),
+  defineMcpTool({ name: "list_attachment_actions", server_name: "Local Tools", description: "Discover available file actions and their required destination parameters. File contents stay outside the model.", execution_type: "local_session", method: "LOCAL", route: "session://attachment_actions", zodSchema: z.object({}), is_local_tool: true }),
+  defineMcpTool({ name: "prepare_attachment_action", server_name: "Local Tools", description: "Prepare a connected file action using attachment references and validated destination parameters. Files are uploaded by the browser after user confirmation, never read by the model.", execution_type: "local_session", method: "LOCAL", route: "session://prepare_attachment_action", zodSchema: prepareAttachmentActionSchema, is_local_tool: true }),
   defineMcpTool({
     name: "get_current_user_info",
     server_name: "Local Tools",
@@ -89,12 +99,25 @@ export class McpNetworkManager {
   private syncPromise: Promise<void> | null = null;
   private synced = false;
   private lastStateSyncAt = 0;
+  private unavailableUntil = 0;
+  private unavailableError: ToolNetworkUnavailableError | null = null;
+
+  private connectionError(error: unknown): unknown {
+    if (!isConnectionFailure(error)) return error;
+    this.unavailableError = new ToolNetworkUnavailableError(error);
+    this.unavailableUntil = Date.now() + this.unavailableError.retryAfterSeconds * 1000;
+    // Re-read persisted switches after recovery, especially if a write's outcome is unknown.
+    this.lastStateSyncAt = 0;
+    return this.unavailableError;
+  }
 
   async ensureSynced(): Promise<void> {
     if (this.syncPromise) return this.syncPromise;
+    if (this.unavailableError && Date.now() < this.unavailableUntil) throw this.unavailableError;
     if (this.synced && Date.now() - this.lastStateSyncAt < 3000) return;
     this.syncPromise = (this.synced ? this.refreshEnabledStateFromQdrant() : this._doSync())
-      .then(() => { this.synced = true; this.lastStateSyncAt = Date.now(); })
+      .then(() => { this.synced = true; this.lastStateSyncAt = Date.now(); this.unavailableError = null; })
+      .catch(error => { throw this.connectionError(error); })
       .finally(() => { this.syncPromise = null; });
     return this.syncPromise;
   }
@@ -243,7 +266,7 @@ export class McpNetworkManager {
     });
 
     const localActiveCount = LOCAL_TOOLS_CATALOG.filter(
-      (t) => LOCAL_TOOLS_SERVER.enabled && t.enabled
+      (t) => LOCAL_TOOLS_SERVER.enabled && t.enabled && (attachmentBetaEnabled() || !isAttachmentTool(t.name))
     ).length;
 
     const localServer = {
@@ -260,7 +283,9 @@ export class McpNetworkManager {
         route: t.route,
         input_schema: t.input_schema,
         enabled: t.enabled,
-        effectiveEnabled: LOCAL_TOOLS_SERVER.enabled && t.enabled,
+        effectiveEnabled: LOCAL_TOOLS_SERVER.enabled && t.enabled && (attachmentBetaEnabled() || !isAttachmentTool(t.name)),
+        betaPaused: isAttachmentTool(t.name) && !attachmentBetaEnabled(),
+        unavailableReason: isAttachmentTool(t.name) && !attachmentBetaEnabled() ? ATTACHMENT_BETA_DISABLED_MESSAGE : undefined,
       })),
     };
 
@@ -273,7 +298,7 @@ export class McpNetworkManager {
       navigator: {
         name: "Benny MCP Navigator",
         metaTools: ["suggest_tools", "get_tool_info", "invoke_tools"],
-        localTools: LOCAL_TOOLS_CATALOG.map((t) => t.name),
+        localTools: LOCAL_TOOLS_CATALOG.filter(t => attachmentBetaEnabled() || !isAttachmentTool(t.name)).map((t) => t.name),
       },
       localServer,
       servers,
@@ -314,7 +339,7 @@ export class McpNetworkManager {
           { err, serverName },
           "Failed to update server_enabled in Qdrant"
         );
-        throw err;
+        throw this.connectionError(err);
       }
     }
     server.enabled = enabled;
@@ -348,7 +373,7 @@ export class McpNetworkManager {
       this.lastStateSyncAt = Date.now();
     } catch (err) {
       logger.error({ err, toolName }, "Failed to update tool enabled in Qdrant");
-      throw err;
+      throw this.connectionError(err);
     }
     tool.enabled = enabled;
 
@@ -359,8 +384,9 @@ export class McpNetworkManager {
    * Check whether a built-in Local Tool is currently connected in the Information Network
    */
   isLocalToolEnabled(
-    toolName: "get_current_user_info" | "read_current_screen"
+    toolName: "create_checklist" | "get_current_time" | "wait" | "get_current_user_info" | "read_current_screen" | "search_conversation_memory" | "prepare_attachment_action" | "list_attachment_actions"
   ): { enabled: boolean; reason?: string } {
+    if (isAttachmentTool(toolName) && !attachmentBetaEnabled()) return { enabled: false, reason: ATTACHMENT_BETA_DISABLED_MESSAGE };
     if (!LOCAL_TOOLS_SERVER.enabled) {
       return {
         enabled: false,
@@ -797,8 +823,10 @@ export class McpNetworkManager {
           return {
             tool_name: tool.name,
             server_name: tool.server_name,
-            is_error: apiRes.data?.err === true,
-            query_response: formatToolOutput(apiRes.data),
+            is_error: apiRes.data?.err === true || apiRes.data?.success === false,
+            http_status: apiRes.status,
+            // Preserve JSON and late fields; the model-facing context is compacted structurally.
+            query_response: JSON.stringify(apiRes.data) ?? "",
           };
         } catch (err: any) {
           const status = err?.response?.status;

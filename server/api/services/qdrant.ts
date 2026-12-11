@@ -2,6 +2,8 @@
 import logger from "../../logger.js";
 import { QdrantClient } from "@qdrant/js-client-rest";
 import OpenAI from "openai";
+import { getAgentUsageContext, recordAgentUsageEvent } from "./agent-usage.js";
+import { extractEmbeddingUsage } from "../../util/agentPricing.js";
 
 export type VectorSearchSource = "knowledge_base" | "closed_support_ticket";
 
@@ -132,6 +134,14 @@ export class QdrantService {
         model: "text-embedding-3-small",
         input: cleanText,
       });
+
+      const usageContext = getAgentUsageContext();
+      if (usageContext && response.usage) {
+        void recordAgentUsageEvent(
+          usageContext,
+          extractEmbeddingUsage(response.usage, response.model || "text-embedding-3-small")
+        );
+      }
 
       return response.data[0].embedding;
     } catch (error) {

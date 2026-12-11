@@ -34,29 +34,10 @@
 }
 
 .benny-confirmation-actions { display: flex; align-self: center; gap: 8px; }
-.benny-confirmation-actions button {
-  padding: 6px 13px;
-  border-radius: 999px;
-  font-size: 12px;
-  line-height: 1.5;
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 120ms ease;
-}
-.benny-confirmation-deny { border: 1px solid #d4d4d8; background: #fff; color: #27272a; }
-.benny-confirmation-deny:hover { background: #f4f4f5; }
-.benny-confirmation-approve { border: 1px solid #18181b; background: #18181b; color: #fff; }
-.benny-confirmation-approve:hover { background: #3f3f46; }
-.benny-confirmation-actions button:focus-visible,
-.benny-confirmation-details summary:focus-visible { outline: 2px solid #71717a; outline-offset: 3px; }
-.benny-confirmation-actions button:disabled { opacity: .45; cursor: not-allowed; }
-
 .benny-confirmation-details { margin: 10px 0 0 30px; }
-.benny-confirmation-details summary { display: flex; align-items: center; gap: 6px; width: fit-content; color: #71717a; font-size: 11px; cursor: pointer; list-style: none; border-radius: 3px; }
-.benny-confirmation-details summary::-webkit-details-marker { display: none; }
-.benny-confirmation-details summary > span { display: inline-block; font-size: 16px; line-height: 1; }
-.benny-confirmation-details[open] summary > span { transform: rotate(90deg); }
+.benny-confirmation-details .davis-disclosure-trigger { display: flex; align-items: center; gap: 6px; width: fit-content; color: #71717a; font-size: 11px; cursor: pointer; list-style: none; border-radius: 3px; }
+.benny-confirmation-details .davis-disclosure-trigger > span { display: inline-block; font-size: 16px; line-height: 1; }
+.benny-confirmation-details[data-state="open"] .davis-disclosure-trigger > span { transform: rotate(90deg); }
 .benny-confirmation-detail-body { margin-top: 12px; border-top: 1px solid #e4e4e7; padding-top: 12px; }
 .benny-confirmation-action + .benny-confirmation-action { margin-top: 12px; padding-top: 12px; border-top: 1px solid #e4e4e7; }
 .benny-confirmation-full-intent { margin: 0 0 8px !important; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
@@ -68,7 +49,34 @@
 .benny-confirmation-expiry { margin-top: 12px; color: #71717a; font-size: 10px; }
 .benny-confirmation-error { margin: 12px 0 0 !important; font-size: 12px; color: #b91c1c; }
 
-@container (max-width: 360px) {
+@container (max-width: 460px) {
   .benny-confirmation-header { grid-template-columns: 18px minmax(0, 1fr); }
   .benny-confirmation-actions { grid-column: 2; }
+}
+
+/* Give loading indicators their own transform layer. Keep trace text steady
+   instead of pulsing its opacity while the icon rotates. */
+.benny-execution [data-status="running"] { animation: none; }
+
+.benny-loading-spinner,
+.benny-loading-control[aria-busy="true"] > svg,
+.insights-assistant .animate-spin {
+  animation: benny-loading-rotate 1s linear infinite;
+  transform-origin: center;
+  transform-box: view-box;
+  will-change: transform;
+}
+
+@keyframes benny-loading-rotate {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .benny-loading-spinner,
+  .benny-loading-control[aria-busy="true"] > svg,
+  .insights-assistant .animate-spin {
+    animation: none;
+    will-change: auto;
+  }
 }

@@ -1,6 +1,11 @@
+import UsageChart from "./UsageChart";
+import type { InsightsUsageChart } from "../../../../../shared/insights-usage-chart";
+import { ChatDraft, useChatDraft } from "../../../components/ai-elements/chat-draft";
+import { prepareInsightsScreenshot, type InsightsScreenshot } from "./screenshots";
+import { Button, IconButton, Collapsible, Textarea, Input } from "@libretexts/davis-react";
 import { useEffect, useRef, useState } from "react";
-import { IconArrowUp, IconArrowUpRight, IconBook2, IconBraces, IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconLoader2, IconPlugConnected, IconPlugConnectedX, IconPlus, IconRefresh, IconShieldCheck, IconSparkles, IconStack2, IconX } from "@tabler/icons-react";
-import ReactMarkdown from "react-markdown";
+import { IconPhoto, IconArrowUp, IconArrowUpRight, IconBook2, IconBraces, IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconLoader2, IconPlugConnected, IconPlugConnectedX, IconPlus, IconRefresh, IconShieldCheck, IconSparkles, IconStack2, IconX } from "@tabler/icons-react";
+import { AgentMarkdown } from "../../../components/ai-elements/agent-markdown";
 import api from "../../../api";
 import { ChainOfThought, Confirmation, type ExecutionStep } from "../../../components/ai-elements/benny-execution";
 import { ConversationScroll } from "../../../components/ai-elements/conversation-scroll";
@@ -22,7 +27,7 @@ interface ConnectionProposal extends Omit<RegistrationProposal, "kind" | "draft"
   result?: { effectiveEnabled: boolean };
 }
 type Proposal = RegistrationProposal | ConnectionProposal;
-interface Message { role: "user" | "assistant"; content: string; steps?: ExecutionStep[]; durationMs?: number; proposal?: Proposal; proposals?: Proposal[] }
+interface Message { usageCharts?: InsightsUsageChart[]; screenshots?: Array<{ name: string; dataUrl?: string }>; role: "user" | "assistant"; content: string; steps?: ExecutionStep[]; durationMs?: number; proposal?: Proposal; proposals?: Proposal[] }
 const cardsFor = (message: Message) => message.proposals || (message.proposal ? [message.proposal] : []);
 function errorText(error: any) { return error?.response?.data?.errMsg || error?.message || "Request failed. Please try again."; }
 
@@ -32,7 +37,12 @@ export default function InsightsAssistant({ onRegistered, onClose, onNetworkChan
 }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [sessionId, setSessionId] = useState<string>();
-  const [input, setInput] = useState("");
+  const draft = useChatDraft();
+  const setInput = draft.set;
+  const [screenshots, setScreenshots] = useState<InsightsScreenshot[]>([]);
+  const [preparingImages, setPreparingImages] = useState(false);
+  const preparingRef = useRef(false);
+  const imageInput = useRef<HTMLInputElement>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [deciding, setDeciding] = useState<string>();
@@ -56,16 +66,27 @@ export default function InsightsAssistant({ onRegistered, onClose, onNetworkChan
     return () => { mounted.current = false; };
   }, []);
   const pending = messages.flatMap(cardsFor).some(p => p.status === "pending" && Date.parse(p.expiresAt) > Math.max(clock, Date.now()));
-  const send = async (text = input) => {
-    if (!text.trim() || busy || loading || pending) return;
-    setBusy(true); setError(""); setInput("");
-    setMessages(previous => [...previous, { role: "user", content: text }]);
+  const addScreenshots = async (files: File[]) => {
+    if (!files.length || busy || loading || pending || preparingRef.current) return;
+    if (screenshots.length + files.length > 3) { setError("Attach up to three screenshots per message."); return; }
+    preparingRef.current = true; setPreparingImages(true); setError("");
     try {
-      const result = await api.sendInsightsAgentMessage(text, sessionId);
+      const prepared = await Promise.all(files.map(prepareInsightsScreenshot));
+      if (mounted.current) setScreenshots(previous => [...previous, ...prepared]);
+    } catch (e) { if (mounted.current) setError(errorText(e)); }
+    finally { preparingRef.current = false; if (mounted.current) setPreparingImages(false); }
+  };
+  const send = async (text = draft.get()) => {
+    if ((!text.trim() && !screenshots.length) || busy || loading || pending || preparingRef.current) return;
+    const attached = screenshots;
+    setBusy(true); setError(""); setInput(""); setScreenshots([]);
+    setMessages(previous => [...previous, { role: "user", content: text, ...(attached.length ? { screenshots: attached } : {}) }]);
+    try {
+      const result = await api.sendInsightsAgentMessage(text, sessionId, attached.length ? attached : undefined);
       if (!mounted.current) return;
       setSessionId(result.sessionId); setMessages(previous => [...previous, result.message]);
     } catch (e) {
-      if (mounted.current) { setError(errorText(e)); setInput(text); setMessages(previous => previous.slice(0, -1)); }
+      if (mounted.current) { setError(errorText(e)); setInput(text); setScreenshots(attached); setMessages(previous => previous.slice(0, -1)); }
     } finally { if (mounted.current) setBusy(false); }
   };
   const decide = async (id: string, approved: boolean) => {
@@ -84,7 +105,11 @@ export default function InsightsAssistant({ onRegistered, onClose, onNetworkChan
   };
   const reindex = async () => {
     setIndexing(true); setError("");
-    try { await api.reindexInsightsEndpoints(); }
+    try {
+      await api.reindexInsightsEndpoints();
+      const status = await api.getInsightsEndpointStatus();
+      if (mounted.current) setInventory(status);
+    }
     catch (e) { if (mounted.current) setError(errorText(e)); }
     finally { if (mounted.current) setIndexing(false); }
   };
@@ -94,45 +119,62 @@ export default function InsightsAssistant({ onRegistered, onClose, onNetworkChan
       <div className="insights-assistant-symbol"><IconSparkles size={22} stroke={1.6} /></div>
       <div className="min-w-0 flex-1"><div className="insights-assistant-eyebrow">BENNY WORKSPACE</div><h2>Insights assistant</h2></div>
       <span className="insights-assistant-admin" title="Only accessible to superadmins"><IconShieldCheck size={13} />Admin</span>
-      <button type="button" title="New conversation" aria-label="New Insights conversation" disabled={busy || !!deciding || pending} onClick={() => { setSessionId(undefined); setMessages([]); setError(""); }}><IconPlus size={18} /></button>
-      <button type="button" title="Close" aria-label="Close Insights assistant" onClick={onClose}><IconX size={18} /></button>
+      <IconButton iconClassName="items-center justify-center [&>svg]:shrink-0" variant="ghost" size="sm" type="button" title="New conversation" aria-label="New Insights conversation" disabled={busy || !!deciding || pending || preparingImages} onClick={() => { setSessionId(undefined); setMessages([]); setInput(""); setScreenshots([]); setError(""); }} icon={<IconPlus size={18} />} />
+      <IconButton iconClassName="items-center justify-center [&>svg]:shrink-0" variant="ghost" size="sm" type="button" title="Close" aria-label="Close Insights assistant" onClick={onClose} icon={<IconX size={18} />} />
     </header>
     <div className="insights-assistant-inventory">
-      <details>
-        <summary><IconStack2 size={15} /><span>Endpoint inventory</span><span className="insights-assistant-inventory-count">{inventory?.total ?? "…"}</span><IconChevronDown size={14} className="insights-assistant-chevron" /></summary>
+      <Collapsible className="insights-assistant-inventory-disclosure"><Collapsible.Trigger className="davis-disclosure-trigger"><IconStack2 size={15} /><span>Endpoint inventory</span><span className="insights-assistant-inventory-count">{inventory?.total ?? "…"}</span><IconChevronDown size={14} className="insights-assistant-chevron" /></Collapsible.Trigger><Collapsible.Content>
         <div className="insights-assistant-stats">
           <div><strong>{inventory?.total ?? "—"}</strong><span>Endpoints</span></div>
           <div><strong>{inventory?.supported ?? "—"}</strong><span>Ready for tools</span></div>
           <div><strong>{inventory?.aiDraftable ?? "—"}</strong><span>AI schema drafts</span></div>
         </div>
-      </details>
-      <button type="button" aria-label="Sync endpoint search index" title="Sync endpoint search index" disabled={indexing} onClick={reindex}><IconRefresh size={14} className={indexing ? "animate-spin" : ""} /></button>
+      </Collapsible.Content></Collapsible>
+      <div className="insights-assistant-inventory-sync"><IconButton iconClassName="items-center justify-center [&>svg]:shrink-0" variant="ghost" size="sm" type="button" aria-label="Sync endpoint catalog" tooltip="Rebuild endpoint search index and refresh counts" disabled={indexing} onClick={reindex} icon={<IconRefresh size={16} className={indexing ? "animate-spin" : ""} />} /></div>
     </div>
     <ConversationScroll resetKey={sessionId || "new"} followOutput className="insights-assistant-conversation" contentClassName="gap-6">
       {loading ? <div className="insights-assistant-empty"><IconLoader2 className="animate-spin" size={22} /><p>Loading your workspace…</p></div>
         : !messages.length ? <div className="insights-assistant-empty">
           <div className="insights-assistant-welcome-icon"><IconSparkles size={28} stroke={1.4} /></div>
-          <span className="insights-assistant-eyebrow">FROM IDEA TO TOOL</span><h3>Give Benny a new capability.</h3>
-          <p>Describe an operation. I’ll find the backend endpoint and prepare a tool definition for your approval.</p>
-          <button onClick={() => send("Find the endpoint for creating a book for a project, and help me create a tool for Benny.")}><IconBook2 size={20} /><span><strong>Create books for projects</strong><small>Find an endpoint and draft a tool</small></span><IconArrowUpRight size={17} /></button>
-          <button onClick={() => send("What project tools does Benny already have? Show their schemas.")}><IconBraces size={20} /><span><strong>Explore existing tools</strong><small>Inspect capabilities and input schemas</small></span><IconArrowUpRight size={17} /></button>
+          <span className="insights-assistant-eyebrow">BENNY TOOLS &amp; USAGE</span><h3>Explore Benny’s tools and spending.</h3>
+          <p>Ask about a user’s spending, estimate future usage, or describe a capability to prepare a tool for approval.</p>
+          <Button variant="ghost" size="sm" onClick={() => send("Find the endpoint for creating a book for a project, and help me create a tool for Benny.")}><IconBook2 size={20} /><span><strong>Create books for projects</strong><small>Find an endpoint and draft a tool</small></span><IconArrowUpRight size={17} /></Button>
+          <Button variant="ghost" size="sm" onClick={() => send("How much have all users spent on Benny this month, and what is the projected total by month end?")}><IconSparkles size={20} /><span><strong>Explore spending</strong><small>Recorded costs and a month-end estimate</small></span><IconArrowUpRight size={17} /></Button>
+          <Button variant="ghost" size="sm" onClick={() => send("What project tools does Benny already have? Show their schemas.")}><IconBraces size={20} /><span><strong>Explore existing tools</strong><small>Inspect capabilities and input schemas</small></span><IconArrowUpRight size={17} /></Button>
         </div> : messages.map((message, index) => <div key={index} className={`insights-assistant-message ${message.role}`}>
           {message.role === "assistant" && <div className="insights-assistant-message-label"><IconSparkles size={13} />Insights</div>}
           {message.steps?.length ? <ChainOfThought steps={message.steps} durationMs={message.durationMs} waiting={cardsFor(message).some(p => p.status === "pending")} /> : null}
-          <div className="insights-assistant-prose"><ReactMarkdown>{message.content}</ReactMarkdown></div>
+          {message.screenshots?.length ? <div className="insights-screenshot-previews">{message.screenshots.map((shot, i) => <div key={i}>
+            {shot.dataUrl ? <img src={shot.dataUrl} alt={`Attached screenshot: ${shot.name}`} /> : <span>{shot.name} · screenshot not retained</span>}
+          </div>)}</div> : null}
+          <div className="insights-assistant-prose"><AgentMarkdown>{message.content}</AgentMarkdown></div>
+          {message.usageCharts?.map(chart => <UsageChart key={chart.id} chart={chart} />)}
           {cardsFor(message).length > 0 && <TaskProposalStack proposals={cardsFor(message)} deciding={deciding} onDecision={decide} onShow={onRegistered} />}
         </div>)}
-      {busy && <div className="insights-assistant-thinking" role="status"><IconLoader2 size={16} className="animate-spin" /> Inspecting endpoints and tool definitions…</div>}
+      {busy && <div className="insights-assistant-thinking" role="status"><IconLoader2 size={16} className="animate-spin" /> Checking your request…</div>}
     </ConversationScroll>
     <footer className="insights-assistant-footer">
       {error && <p role="alert" className="insights-assistant-error">{error}</p>}
       {pending && <p className="insights-assistant-hint">Review each pending task to continue.</p>}
-      <form onSubmit={e => { e.preventDefault(); void send(); }}>
-        <textarea aria-label="Message Insights assistant" placeholder="Describe a capability for Benny…" rows={2} value={input}
-          disabled={busy || loading || pending} onChange={e => setInput(e.target.value)}
+      <Input ref={imageInput} type="file" name="insights-screenshots" label="Choose screenshots" className="sr-only" multiple accept="image/png,image/jpeg,image/webp"
+        disabled={busy || loading || pending || preparingImages} onChange={e => { const files = Array.from(e.target.files || []); e.target.value = ""; void addScreenshots(files); }} />
+      {screenshots.length > 0 && <div className="insights-screenshot-previews">{screenshots.map((shot, index) => <div key={index}>
+        <img src={shot.dataUrl} alt={`Screenshot preview: ${shot.name}`} />
+        <IconButton size="sm" aria-label={`Remove screenshot ${index + 1}`} disabled={busy || preparingImages} icon={<IconX size={14} />} onClick={() => setScreenshots(previous => previous.filter((_, i) => i !== index))} />
+      </div>)}</div>}
+      <ChatDraft draft={draft}>{({ field, hasText }) => <form onSubmit={e => { e.preventDefault(); void send(); }}>
+        <Textarea name="insights-message" label="Message Insights assistant" labelClassName="sr-only" textareaClassName="insights-draft-field" aria-label="Message Insights assistant" placeholder="Ask about spending, tools, or paste a screenshot…" rows={2} {...field}
+          disabled={busy || loading || pending} maxLength={6000}
+          onPaste={e => {
+            const images = Array.from(e.clipboardData.items).filter(item => item.kind === "file" && item.type.startsWith("image/")).map(item => item.getAsFile()).filter((file): file is File => !!file);
+            if (!images.length) return;
+            if (!e.clipboardData.getData("text/plain")) e.preventDefault();
+            void addScreenshots(images);
+          }}
           onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
-        <div className="insights-assistant-composer-bottom"><span><IconSparkles size={13} />Tool builder</span><button type="submit" aria-label="Send to Insights assistant" disabled={!input.trim() || busy || loading || pending}>{busy ? <IconLoader2 size={18} className="animate-spin" /> : <IconArrowUp size={18} />}</button></div>
-      </form>
+        <div className="insights-assistant-composer-bottom"><Button variant="ghost" size="sm" icon={<IconPhoto size={16} />} disabled={busy || loading || pending || preparingImages || screenshots.length >= 3} onClick={() => imageInput.current?.click()}>{preparingImages ? "Preparing…" : "Screenshot"}</Button><IconButton iconClassName="items-center justify-center [&>svg]:shrink-0" variant="primary" size="sm" type="submit" aria-label="Send to Insights assistant" disabled={(!hasText && !screenshots.length) || busy || loading || pending || preparingImages} icon={busy ? <IconLoader2 size={18} className="animate-spin" /> : <IconArrowUp size={18} />} /></div>
+      </form>}</ChatDraft>
+      <p className="insights-assistant-hint">Paste with ⌘V / Ctrl+V. Screenshots are sent to AI for this message, but aren’t saved in chat history.</p>
       <p className="insights-assistant-footnote"><IconShieldCheck size={12} />Each change needs your approval.</p>
     </footer>
   </aside>;
@@ -179,8 +221,8 @@ function TaskProposalStack({ proposals, deciding, onDecision, onShow }: {
       <div className="insights-task-stack-counter" aria-live="polite" aria-atomic="true"><IconStack2 size={15} aria-hidden="true" /><span>Task {index + 1} <span className="insights-task-stack-total">of {proposals.length}</span></span></div>
       <span className="insights-task-stack-progress" data-complete={reviewedCount === proposals.length}>{progress}</span>
       <div className="insights-task-stack-navigation">
-        <button type="button" aria-label="Previous task" title="Previous task" disabled={!!deciding || index === 0} onClick={() => setActiveId(proposals[index - 1].id)}><IconChevronLeft size={16} /></button>
-        <button type="button" aria-label="Next task" title="Next task" disabled={!!deciding || index === proposals.length - 1} onClick={() => setActiveId(proposals[index + 1].id)}><IconChevronRight size={16} /></button>
+        <IconButton iconClassName="items-center justify-center [&>svg]:shrink-0" variant="ghost" size="sm" type="button" aria-label="Previous task" title="Previous task" disabled={!!deciding || index === 0} onClick={() => setActiveId(proposals[index - 1].id)} icon={<IconChevronLeft size={16} />} />
+        <IconButton iconClassName="items-center justify-center [&>svg]:shrink-0" variant="ghost" size="sm" type="button" aria-label="Next task" title="Next task" disabled={!!deciding || index === proposals.length - 1} onClick={() => setActiveId(proposals[index + 1].id)} icon={<IconChevronRight size={16} />} />
       </div>
     </div>
     <div className="insights-task-stack-deck" data-layers={Math.min(proposals.length - 1, 2)}>
@@ -211,7 +253,7 @@ function TaskProposalCard({ proposal, busy, processing, onDecision, onShow }: {
         busy={busy} processing={processing} onDecision={onDecision} />
       {proposal.status === "approved" && draft.enabled && proposal.result?.effectiveEnabled === false && <p>The tool switch is on, but its MCP group is disconnected.</p>}
       {proposal.error && proposal.status === "failed" && <p role="alert" className="insights-assistant-error">{proposal.error}</p>}
-      {proposal.status === "failed" && Date.parse(proposal.expiresAt) > Date.now() && <button className="insights-assistant-show" disabled={busy} onClick={() => onDecision(proposal.id, true)}>Retry change</button>}
+      {proposal.status === "failed" && Date.parse(proposal.expiresAt) > Date.now() && <Button variant="ghost" size="sm" className="insights-assistant-show" disabled={busy} onClick={() => onDecision(proposal.id, true)}>Retry change</Button>}
     </div>;
   }
   return <div className="insights-assistant-proposal">
@@ -220,9 +262,9 @@ function TaskProposalCard({ proposal, busy, processing, onDecision, onShow }: {
             <div className="insights-assistant-route"><span>{proposal.endpoint?.method}</span><code>{proposal.endpoint?.route}</code></div>
             <p className="insights-assistant-group">{proposal.draft.serverName}</p>
             <p>{proposal.draft.description}</p>
-            <details><summary>{proposal.draft.generatedInput ? "AI-drafted input schema" : "Input schema"}</summary><pre>{JSON.stringify(proposal.generatedSchema || proposal.endpoint?.input_schema, null, 2)}</pre></details>
+            <Collapsible><Collapsible.Trigger className="davis-disclosure-trigger">{proposal.draft.generatedInput ? "AI-drafted input schema" : "Input schema"}</Collapsible.Trigger><Collapsible.Content><pre>{JSON.stringify(proposal.generatedSchema || proposal.endpoint?.input_schema, null, 2)}</pre></Collapsible.Content></Collapsible>
             {proposal.draft.generatedInput && <>
-              <details><summary>Request field mapping</summary><pre>{JSON.stringify(proposal.draft.generatedInput.bindings, null, 2)}</pre></details>
+              <Collapsible><Collapsible.Trigger className="davis-disclosure-trigger">Request field mapping</Collapsible.Trigger><Collapsible.Content><pre>{JSON.stringify(proposal.draft.generatedInput.bindings, null, 2)}</pre></Collapsible.Content></Collapsible>
               <p>Generated from endpoint code. The backend’s original validation and permissions still apply.</p>
               {proposal.draft.generatedInput.limitations.length > 0 && <ul>{proposal.draft.generatedInput.limitations.map((item, i) => <li key={i}>{item}</li>)}</ul>}
             </>}
@@ -231,7 +273,7 @@ function TaskProposalCard({ proposal, busy, processing, onDecision, onShow }: {
                 intent: `Register ${proposal.draft.name} for Benny. This does not execute the endpoint.`,
                 parameters: { ...proposal.draft, method: proposal.endpoint?.method, route: proposal.endpoint?.route } }] }}
               busy={busy} processing={processing} onDecision={onDecision} />
-            {proposal.status === "failed" && Date.parse(proposal.expiresAt) > Date.now() && <button className="insights-assistant-show" disabled={busy} onClick={() => onDecision(proposal.id, true)}>Retry registration</button>}
-            {proposal.status === "approved" && <button className="insights-assistant-show" onClick={() => onShow(proposal!.draft.serverName, proposal!.draft.name)}><IconCheck size={14} /> Show in network</button>}
+            {proposal.status === "failed" && Date.parse(proposal.expiresAt) > Date.now() && <Button variant="ghost" size="sm" className="insights-assistant-show" disabled={busy} onClick={() => onDecision(proposal.id, true)}>Retry registration</Button>}
+            {proposal.status === "approved" && <Button variant="ghost" size="sm" className="insights-assistant-show" onClick={() => onShow(proposal!.draft.serverName, proposal!.draft.name)}><IconCheck size={14} /> Show in network</Button>}
           </div>;
 }

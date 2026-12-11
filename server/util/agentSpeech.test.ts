@@ -18,9 +18,11 @@ class FakeRealtime extends EventEmitter {
   audio(bytes = Buffer.from([1, 2, 3, 4])) {
     this.emit("response.output_audio.delta", { delta: bytes.toString("base64") });
   }
-  done(status = "completed") { this.emit("response.done", { response: { status } }); }
+  done(status = "completed", usage?: any) {
+    this.emit("response.done", { response: { status, ...(usage ? { usage } : {}) } });
+  }
 }
-function request(extra: { signal?: AbortSignal; timeoutMs?: number } = {}) {
+function request(extra: { signal?: AbortSignal; timeoutMs?: number; onUsage?: (usage: any) => void } = {}) {
   const connection = new FakeRealtime();
   const result = synthesizeAgentSpeech({} as OpenAI, {
     text: "Welcome to LibreTexts.", voice: "nova", ...extra,
@@ -117,5 +119,22 @@ describe("Benny Realtime narration", () => {
     for (const voice of ["nova", "onyx", "fable", "unknown", undefined]) {
       assert.equal(resolveAgentVoice(voice), "marin");
     }
+  });
+
+  it("reports response.done usage to onUsage without affecting WAV output", async () => {
+    let captured: any;
+    const { connection, result } = request({ onUsage: (u) => { captured = u; } });
+    connection.start();
+    connection.audio();
+    connection.done("completed", {
+      input_tokens: 120,
+      output_tokens: 900,
+      input_token_details: { text_tokens: 120 },
+      output_token_details: { audio_tokens: 900 },
+    });
+    const wav = await result;
+    assert.equal(wav.toString("ascii", 0, 4), "RIFF");
+    assert.equal(captured.input_token_details.text_tokens, 120);
+    assert.equal(captured.output_token_details.audio_tokens, 900);
   });
 });

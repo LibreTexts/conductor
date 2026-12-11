@@ -137,3 +137,49 @@ it("rejects invented connection targets and supports Local Tools explicitly", ()
   assert.throws(() => resolveConnectionTarget({ targetType: "server", targetName: "Invented MCP" }, false, network()), /not found/);
   assert.equal(resolveConnectionTarget({ targetType: "server", targetName: "Local Tools" }, false, network()).serverName, "Local Tools");
 });
+
+it("sends screenshots as visual input but persists only their names and never replays image bytes", async () => {
+  const { session } = setup();
+  const sharp = (await import("sharp")).default;
+  const png = await sharp({ create: { width: 8, height: 8, channels: 3, background: "white" } }).png().toBuffer();
+  const image = { name: "screen.png", dataUrl: `data:image/png;base64,${png.toString("base64")}` };
+  const invocations: any[] = [];
+  mock.method(ChatOpenAI.prototype, "bindTools", () => ({ invoke: async (messages: any[]) => { invocations.push([...messages]); return new AIMessage("The screenshot shows a table."); } }) as any);
+  await runInsightsAgent("admin", { message: "Explain this", screenshots: [image] });
+  assert.equal(invocations[0].at(-1).content[1].type, "image_url");
+  assert.deepEqual(session.messages[0].screenshots, [{ name: "screen.png" }]);
+  assert.equal(JSON.stringify(session.messages).includes("base64"), false);
+  await runInsightsAgent("admin", { message: "What next?" });
+  assert.equal(JSON.stringify(invocations[1]).includes("base64"), false);
+  assert.ok(invocations[1].some((m: any) => typeof m.content === "string" && m.content.includes("image contents are no longer available")));
+});
+
+it("answers spending requests with read-only local tools even when the MCP index is unavailable", async () => {
+  const ctx = setup();
+  const { default: AgentHistory } = await import("../models/agenthistory.js");
+  const { default: AgentUsageEvent } = await import("../models/agentusageevent.js");
+  const { default: User } = await import("../models/user.js");
+  mock.method(mcpNetworkManager, "ensureSynced", async () => { throw new Error("Qdrant unavailable"); });
+  mock.method(AgentHistory, "aggregate", () => ({ option: async () => [{ userId: "usage-user", name: "Sample User", email: "sample@example.test" }] }) as any);
+  mock.method(AgentUsageEvent, "aggregate", (pipeline: any) => ({ option: async () => pipeline.some((stage: any) => stage.$facet)
+    ? [{ totals: [{ trackedCostUsd: 3, tokens: 5000, calls: 4, unpricedCalls: 0 }], byModelAndSurface: [], timeSeries: [{ _id: new Date().toISOString().slice(0, 10), costUsd: 3, calls: 4, unpricedCalls: 0 }] }]
+    : [{ createdAt: new Date() }] }) as any);
+  mock.method(User, "findOne", () => ({ lean: async () => ({ firstName: "Sample", lastName: "User", email: "sample@example.test" }) }) as any);
+  scriptedModel([
+    [{ name: "find_usage_users", args: { query: "sample@example.test" } }],
+    [{ name: "get_usage_report", args: { scope: "user", userId: "usage-user", period: "this_month", projectToPeriodEnd: true } }],
+  ]);
+  const result = await runInsightsAgent("admin", { message: "What has Sample User spent this month?" });
+  assert.equal(result.message.steps.length, 2);
+  assert.ok(result.message.steps.every(step => step.status === "completed"));
+  assert.equal(JSON.parse(result.message.steps[1].outputPreview).trackedCostUsd, 3);
+  assert.equal(result.message.proposals.length, 0);
+  assert.equal(result.message.usageCharts?.[0].status, "ready");
+  assert.equal(result.message.usageCharts?.[0].totalUsd, 3);
+  assert.equal(ctx.session.messages.at(-1).usageCharts[0].totalUsd, 3);
+  const loaded = await readInsightsSession("admin", result.sessionId);
+  assert.equal((loaded.messages.at(-1) as any).usageCharts[0].totalUsd, 3);
+  assert.equal(ctx.register.mock.callCount(), 0);
+  assert.equal(ctx.serverSwitch.mock.callCount(), 0);
+  assert.equal(ctx.toolSwitch.mock.callCount(), 0);
+});

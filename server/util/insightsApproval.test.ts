@@ -60,9 +60,9 @@ describe("Insights tool approval boundary", () => {
   });
   it("all admin routes use authenticated superadmin middleware", () => {
     const source = readFileSync(new URL("../api.js", import.meta.url), "utf8");
-    assert.match(source, /const insightsAdminAuth = \[authAPI.verifyRequest, authAPI.getUserAttributes, authAPI.checkHasRoleMiddleware\("libretexts", "superadmin"\)\]/);
+    assert.match(source, /const insightsAdminAuth = \[authAPI.verifyRequest, authAPI.getUserAttributes, authAPI.checkHasRoleMiddleware\("libretexts", "superadmin", true\)\]/);
     const routes = source.split("\n").filter(line => line.includes('router.route("/agent/admin/'));
-    assert.equal(routes.length, 5);
+    assert.equal(routes.length, 6);
     assert.ok(routes.every(line => line.includes("...insightsAdminAuth")));
   });
 });

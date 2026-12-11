@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ChainOfThought, Confirmation, type ExecutionStep } from "./benny-execution";
@@ -63,4 +64,20 @@ it("prevents duplicate clicks while a decision is being processed", () => {
   fireEvent.click(screen.getByRole("button", { name: "Deny" }));
   expect(onDecision).not.toHaveBeenCalled();
   expect(screen.getByRole("alert")).toHaveTextContent("Request failed");
+});
+
+
+it("supports keyboard expansion and exposes matching disclosure relationships", async () => {
+  const user = userEvent.setup();
+  render(<ChainOfThought steps={[step]} />);
+  const trigger = screen.getByRole("button", { name: "Completed 1 step" });
+  const panel = document.getElementById(trigger.getAttribute("aria-controls")!);
+  expect(panel).not.toBeVisible();
+  trigger.focus();
+  await user.keyboard("{Enter}");
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+  expect(panel).toBeVisible();
+  await user.keyboard(" ");
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  expect(panel).not.toBeVisible();
 });

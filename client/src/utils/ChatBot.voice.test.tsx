@@ -10,7 +10,7 @@ vi.mock("./screenContextExtractor", () => ({ extractCurrentScreenContext: vi.fn(
 vi.mock("../api", () => ({ default: {
   getAgentSessions: vi.fn(), createAgentSession: vi.fn(),
   getAgentCapabilities: vi.fn(), resolveAgentApproval: vi.fn(),
-  transcribeAgentAudio: vi.fn(), streamLangGraphAgent: vi.fn(), speakAgentText: vi.fn(),
+  transcribeAgentAudio: vi.fn(), streamLangGraphAgent: vi.fn(), speakAgentText: vi.fn(), recordAgentMessageFeedback: vi.fn(),
 } }));
 vi.mock("../state/hooks", () => ({
   useTypedSelector: (selector: any) => selector({ user: { uuid: "voice-test", verifiedInstructor: true } }),
@@ -142,7 +142,7 @@ describe("Benny voice capture", () => {
     vi.mocked(api.streamLangGraphAgent).mockReturnValueOnce(new Promise(() => {}));
     await startMinimized();
     fireEvent.click(await screen.findByRole("button", { name: "Done speaking — send" }));
-    await waitFor(() => expect(api.streamLangGraphAgent).toHaveBeenCalledExactlyOnceWith("Find my project", "voice-session", expect.any(Object), undefined));
+    await waitFor(() => expect(api.streamLangGraphAgent).toHaveBeenCalledExactlyOnceWith("Find my project", "voice-session", expect.any(Object), undefined, []));
   });
 
   it("plays the returned WAV using Marin and releases playback when stopped", async () => {
@@ -264,19 +264,101 @@ describe("Benny screen-sharing availability", () => {
 
 describe("Benny action approval card", () => {
   const approval = { id: "approval-1", status: "pending", expiresAt: new Date(Date.now() + 1_800_000).toISOString(), actions: [{ toolName: "projects_create_project", serverName: "Projects MCP", intent: "Create Biology", parameters: { title: "Biology", visibility: "private" } }] };
-  async function openPending() {
-    vi.mocked(api.getAgentSessions).mockResolvedValue({ err: false, sessions: [{ sessionId: "pending-session", title: "Create", updatedAt: new Date().toISOString(), messages: [{ role: "user", content: "Create Biology privately" }, { role: "agent", content: "Review this action.", approval }] }] } as any);
+  async function openPending(card = approval) {
+    vi.mocked(api.getAgentSessions).mockResolvedValue({ err: false, sessions: [{ sessionId: "pending-session", title: "Create", updatedAt: new Date().toISOString(), messages: [{ role: "user", content: "Create Biology privately" }, { role: "agent", content: "Review this action.", approval: card }] }] } as any);
     render(<MemoryRouter><ChatBot /></MemoryRouter>);
     fireEvent.click(screen.getByRole("button", { name: "Open Benny AI Agent" }));
     await screen.findByRole("region", { name: "Action approval" });
   }
-  it("restores pending cards and blocks new messages until resolved", async () => {
+  it("keeps pending cards active while allowing questions", async () => {
+    vi.mocked(api.streamLangGraphAgent).mockResolvedValue({ err: false, response: "Only the project title will change.", sources: [], steps: [] } as any);
     await openPending();
-    expect(screen.getByText("Biology")).toBeInTheDocument();
-    expect(screen.getByText("private")).toBeInTheDocument();
-    fireEvent.change(screen.getByRole("textbox", { name: "Ask Benny" }), { target: { value: "Another request" } });
-    expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
-    expect(api.streamLangGraphAgent).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /View details/ }));
+    expect(screen.getByText("Biology")).toBeVisible();
+    expect(screen.getByText("private")).toBeVisible();
+    expect(screen.getByText(/Changes awaiting approval. You can ask questions/)).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("textbox", { name: "Ask Benny" }), { target: { value: "What will this change?" } });
+    expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await screen.findByText("Only the project title will change.");
+    expect(api.streamLangGraphAgent).toHaveBeenCalledOnce();
+    expect(api.resolveAgentApproval).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+  });
+  it("allows sending a new request when a restored pending card has expired", async () => {
+    vi.mocked(api.streamLangGraphAgent).mockReturnValueOnce(new Promise(() => {}));
+    await openPending({ ...approval, expiresAt: new Date(Date.now() - 1000).toISOString() });
+    expect(screen.getByText("Approval expired. Ask Benny to refresh this proposal.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+    fireEvent.change(screen.getByRole("textbox", { name: "Ask Benny" }), { target: { value: "Try again" } });
+    const send = screen.getByRole("button", { name: "Send message" });
+    expect(send).toBeEnabled();
+    fireEvent.click(send);
+    await waitFor(() => expect(api.streamLangGraphAgent).toHaveBeenCalledExactlyOnceWith("Try again", "pending-session", expect.any(Object), undefined, []));
+    expect(api.resolveAgentApproval).not.toHaveBeenCalled();
+  });
+  it("replaces an old card from a chat revision and keeps only the new approval active", async () => {
+    const next = { ...approval, id: "approval-2", actions: [{ ...approval.actions[0], intent: "Create Physics", parameters: { title: "Physics", visibility: "private" } }] };
+    vi.mocked(api.streamLangGraphAgent).mockImplementationOnce(async (_query, _session, callbacks) => {
+      callbacks?.onApprovalUpdate?.({ approval: { ...approval, status: "superseded" } } as any);
+      return { err: false, response: "Review Physics instead.", approval: next, sources: [], steps: [] } as any;
+    });
+    await openPending();
+    fireEvent.change(screen.getByRole("textbox", { name: "Ask Benny" }), { target: { value: "Use Physics instead" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await screen.findByText("Review Physics instead.");
+    expect(screen.getByText("Replaced by an updated request")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Approve" })).toHaveLength(1);
+    expect(api.resolveAgentApproval).not.toHaveBeenCalled();
+  });
+  it("brings the approval to the latest reply with one active card", async () => {
+    const moved = { ...approval, id: "moved-approval" };
+    vi.mocked(api.streamLangGraphAgent).mockImplementationOnce(async (_query, _session, callbacks) => {
+      callbacks?.onApprovalUpdate?.({ approval: { ...approval, status: "moved" } } as any);
+      return { err: false, response: "Here is the approval again.", approval: moved, sources: [], steps: [] } as any;
+    });
+    await openPending();
+    fireEvent.change(screen.getByRole("textbox", { name: "Ask Benny" }), { target: { value: "Show the approval again" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await screen.findByText("Here is the approval again.");
+    expect(screen.getByText("Approval moved to a newer message")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Approve" })).toHaveLength(1);
+    vi.mocked(api.resolveAgentApproval).mockReturnValueOnce(new Promise(() => {}));
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(api.resolveAgentApproval).toHaveBeenCalledWith("moved-approval", true, expect.any(Object)));
+  });
+  it("does not resurrect a superseded card when generating its replacement fails", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(api.streamLangGraphAgent).mockImplementationOnce(async (_query, _session, callbacks) => {
+      callbacks?.onApprovalUpdate?.({ approval: { ...approval, status: "superseded" } } as any);
+      throw new Error("Connection lost after invalidation");
+    });
+    try {
+      await openPending();
+      fireEvent.change(screen.getByRole("textbox", { name: "Ask Benny" }), { target: { value: "Use Physics instead" } });
+      fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+      await screen.findByText(/I couldn't reach the Benny agent backend/);
+      expect(screen.getByText("Replaced by an updated request")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+      expect(screen.queryByText(/Changes awaiting approval. You can ask questions/)).not.toBeInTheDocument();
+    } finally { log.mockRestore(); }
+  });
+  it("keeps chat available and disables the card when approval expires", async () => {
+    await openPending({ ...approval, expiresAt: new Date(Date.now() + 60_000).toISOString() });
+    fireEvent.change(screen.getByRole("textbox", { name: "Ask Benny" }), { target: { value: "Next request" } });
+    expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled();
+    vi.useFakeTimers();
+    try {
+      // Focus refresh installs the deadline timer under the fake clock.
+      act(() => window.dispatchEvent(new Event("focus")));
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_001); });
+      expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+      expect(screen.queryByRole("button", { name: /Awaiting approval/ })).not.toBeInTheDocument();
+      expect(screen.queryByText(/Changes awaiting approval. You can ask questions/)).not.toBeInTheDocument();
+      expect(api.streamLangGraphAgent).not.toHaveBeenCalled();
+      expect(api.resolveAgentApproval).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
   });
   it("Yes submits only the approval ID and choice and disables double clicks", async () => {
     const result = deferred<any>();
@@ -284,7 +366,15 @@ describe("Benny action approval card", () => {
     await openPending();
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
     expect(screen.getByRole("button", { name: "Processing…" })).toBeDisabled();
-    expect(api.resolveAgentApproval).toHaveBeenCalledExactlyOnceWith("approval-1", true);
+    expect(api.resolveAgentApproval).toHaveBeenCalledExactlyOnceWith("approval-1", true, { onChecklist: expect.any(Function), onStatus: expect.any(Function), onStep: expect.any(Function) });
+    const callbacks = vi.mocked(api.resolveAgentApproval).mock.calls[0][2]!;
+    act(() => {
+      callbacks.onStatus?.("Applying approved changes…");
+      callbacks.onStep?.({ stepNumber: 99, toolType: "invoke_tools", title: "Executed project update", toolName: "projects_update_project_text", status: "completed" });
+    });
+    expect(screen.getAllByText("Applying approved changes…").length).toBeGreaterThan(0);
+    expect(screen.getByText("Executed project update")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Processing…" })).toBeDisabled();
     await act(async () => result.resolve({ err: false, response: "Created Biology.", sources: [], steps: [] }));
     expect(await screen.findByText("Created Biology.")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Action approval" })).not.toBeInTheDocument();
@@ -293,8 +383,93 @@ describe("Benny action approval card", () => {
     vi.mocked(api.resolveAgentApproval).mockResolvedValue({ err: false, response: "Cancelled.", approval: { ...approval, status: "rejected" }, sources: [], steps: [] });
     await openPending();
     fireEvent.click(screen.getByRole("button", { name: "Deny" }));
-    expect(await screen.findByText("Cancelled.")).toBeInTheDocument();
-    expect(api.resolveAgentApproval).toHaveBeenCalledWith("approval-1", false);
+    await waitFor(() => expect(screen.getByText("Cancelled.")).toBeInTheDocument());
+    expect(api.resolveAgentApproval).toHaveBeenCalledWith("approval-1", false, { onChecklist: expect.any(Function), onStatus: expect.any(Function), onStep: expect.any(Function) });
     expect(api.streamLangGraphAgent).not.toHaveBeenCalled();
   });
+});
+
+
+describe("Benny suspension", () => {
+  it("explains suspension, disables sending and voice, and recovers on an access refresh", async () => {
+    vi.mocked(api.getAgentCapabilities).mockRejectedValue({ response: { data: { code: "BENNY_ACCESS_SUSPENDED" } } });
+    render(<MemoryRouter><ChatBot /></MemoryRouter>);
+    fireEvent.click(screen.getByRole("button", { name: "Open Benny AI Agent" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Your Benny access has been suspended");
+    fireEvent.change(screen.getByRole("textbox", { name: "Ask Benny" }), { target: { value: "Hello" } });
+    expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Voice input" })).toBeDisabled();
+    expect(api.streamLangGraphAgent).not.toHaveBeenCalled();
+    vi.mocked(api.getAgentCapabilities).mockResolvedValue({ err: false, screenSharing: { enabled: true } });
+    act(() => window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled());
+    expect(screen.queryByText(/Your Benny access has been suspended/)).not.toBeInTheDocument();
+  });
+  it("handles suspension after the widget was already open without calling it a network error", async () => {
+    vi.mocked(api.streamLangGraphAgent).mockRejectedValue({ code: "BENNY_ACCESS_SUSPENDED" });
+    render(<MemoryRouter><ChatBot /></MemoryRouter>);
+    fireEvent.click(screen.getByRole("button", { name: "Open Benny AI Agent" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Voice input" })).toBeEnabled());
+    fireEvent.change(screen.getByRole("textbox", { name: "Ask Benny" }), { target: { value: "Hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Your Benny access has been suspended");
+    expect(api.streamLangGraphAgent).toHaveBeenCalledOnce();
+    expect(screen.queryByText(/I couldn't reach the Benny agent backend/)).not.toBeInTheDocument();
+  });
+});
+
+
+describe("Benny attachments and support", () => {
+  it("sends only attachment metadata in the model request", async () => {
+    vi.mocked(api.getAgentCapabilities).mockResolvedValue({ err: false, screenSharing: { enabled: true }, attachments: { enabled: true, beta: true } });
+    vi.mocked(api.streamLangGraphAgent).mockResolvedValue({ err: false, response: "Which project?", sources: [] } as any);
+    render(<MemoryRouter><ChatBot /></MemoryRouter>);
+    fireEvent.click(screen.getByRole("button", { name: "Open Benny AI Agent" }));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Ask Benny" })).toBeEnabled());
+    const file = new File(["NEVER SEND THIS BOOK BODY"], "chemistry.pdf", { type: "application/pdf" });
+    fireEvent.change(screen.getByLabelText("Choose attachments"), { target: { files: [file] } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Ask Benny" }), { target: { value: "Attach this to Biology" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await screen.findByText("Which project?");
+    const args = vi.mocked(api.streamLangGraphAgent).mock.calls[0];
+    expect(args[4]).toEqual([{ id: expect.any(String), name: "chemistry.pdf", size: file.size, type: "application/pdf" }]);
+    expect(JSON.stringify(args)).not.toContain("NEVER SEND THIS BOOK BODY");
+    expect(localStorage.getItem("benny_agent_sessions_voice-test")).not.toContain("NEVER SEND THIS BOOK BODY");
+    expect(screen.getByRole("list", { name: "Message attachments" })).toHaveTextContent("chemistry.pdf");
+    expect(screen.queryByRole("button", { name: "Remove chemistry.pdf" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "1 file available in this conversation" })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("textbox", { name: "Ask Benny" }), { target: { value: "The biology project I own" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(api.streamLangGraphAgent).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(api.streamLangGraphAgent).mock.calls[1][4]).toEqual(args[4]);
+    expect(screen.getAllByRole("list", { name: "Message attachments" })).toHaveLength(1);
+
+  });
+  it("shows a dismissible support suggestion after thumbs down without submitting a ticket", async () => {
+    vi.mocked(api.getAgentSessions).mockResolvedValue({ err: false, sessions: [{ sessionId: "feedback-session", title: "Help", messages: [{ role: "agent", content: "An answer", timestamp: new Date().toISOString() }] }] } as any);
+    vi.mocked(api.recordAgentMessageFeedback).mockResolvedValue({ err: false } as any);
+    render(<MemoryRouter><ChatBot /></MemoryRouter>);
+    fireEvent.click(screen.getByRole("button", { name: "Open Benny AI Agent" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Unhelpful response" }));
+    expect(await screen.findByText(/Didn't get a useful answer/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Contact support" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: /dismiss/i }));
+    expect(screen.queryByText(/Didn't get a useful answer/)).not.toBeInTheDocument();
+    expect(api.streamLangGraphAgent).not.toHaveBeenCalled();
+  });
+});
+
+it("hides the attachment beta and ignores upload cards while ordinary chat stays available", async () => {
+  vi.mocked(api.getAgentCapabilities).mockResolvedValue({ err: false, screenSharing: { enabled: true }, attachments: { enabled: false, beta: true } });
+  vi.mocked(api.streamLangGraphAgent).mockResolvedValue({ err: false, response: "Use the regular upload page.", sources: [], attachmentAction: { label: "Upload to Assets", attachments: [] } } as any);
+  render(<MemoryRouter><ChatBot /></MemoryRouter>);
+  fireEvent.click(screen.getByRole("button", { name: "Open Benny AI Agent" }));
+  await screen.findByRole("button", { name: "Share current screen: Off" });
+  expect(screen.queryByRole("button", { name: "Attach files" })).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Choose attachments")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByRole("textbox", { name: "Ask Benny" }), { target: { value: "Can you upload?" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  await screen.findByText("Use the regular upload page.");
+  expect(screen.queryByRole("region", { name: "File action approval" })).not.toBeInTheDocument();
+  expect(vi.mocked(api.streamLangGraphAgent).mock.calls[0][4]).toEqual([]);
 });

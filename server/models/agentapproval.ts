@@ -5,7 +5,7 @@ const schema = new Schema({
   approvalId: { type: String, required: true, unique: true },
   userId: { type: String, required: true, index: true },
   sessionId: { type: String, required: true, index: true },
-  status: { type: String, enum: ["pending", "running", "completed", "rejected", "expired", "failed"], required: true },
+  status: { type: String, enum: ["pending", "running", "completed", "rejected", "expired", "failed", "superseded"], required: true },
   expiresAt: { type: Date, required: true },
   fingerprint: { type: String, required: true },
   card: { type: Schema.Types.Mixed, required: true },

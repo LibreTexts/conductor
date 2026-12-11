@@ -1,6 +1,10 @@
+import { ChatDraft, useChatDraft } from "../components/ai-elements/chat-draft";
+import { AgentChecklist } from "../components/ai-elements/agent-checklist";
+import { AgentAttachmentPicker, AgentAttachmentConfirmation, type SelectedAgentFile } from "../components/ai-elements/agent-attachments";
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useLocation } from "react-router-dom";
 import {
+  Alert,
   Avatar,
   Badge,
   Button,
@@ -44,14 +48,15 @@ import {
   IconWorld,
   IconX,
 } from "@tabler/icons-react";
-import ReactMarkdown from "react-markdown";
-import api, { type AgentApprovalCard } from "../api";
+import { AgentMarkdown } from "../components/ai-elements/agent-markdown";
+import api, { type AgentChecklist as Checklist, type AgentApprovalCard, type AgentApprovalUpdate, type AgentAttachmentAction, type AgentAttachment } from "../api";
 import { useTypedSelector } from "../state/hooks";
 import { extractCurrentScreenContext } from "./screenContextExtractor";
 import "./ChatBot.css";
 import { ChainOfThought, Confirmation } from "../components/ai-elements/benny-execution";
 import { ConversationScroll } from "../components/ai-elements/conversation-scroll";
 import { useDraggableLauncher } from "./useDraggableLauncher";
+import { isPendingApproval, useApprovalClock } from "./approvalExpiry";
 
 interface AgentSource {
   number: number;
@@ -79,6 +84,8 @@ interface AgentTokenUsage {
 }
 
 interface Message {
+  checklist?: Checklist;
+  attachments?: AgentAttachment[];
   approval?: AgentApprovalCard;
   role: "user" | "agent";
   content: string;
@@ -189,7 +196,7 @@ function getRecordingFilename(mimeType: string): string {
 
 /**
  * Converts literal Unicode `•` bullets (both line-leading and inline after sentences)
- * into standard CommonMark `- ` list items so `<ReactMarkdown>` renders each bullet on its own line.
+ * into standard CommonMark `- ` list items so `<AgentMarkdown>` renders each bullet on its own line.
  */
 function normalizeAgentMarkdown(raw?: string): string {
   if (!raw) return "";
@@ -218,14 +225,26 @@ const ChatBot: React.FC = () => {
   const [sessions, setSessions] = useState<SavedChatSession[]>([]);
   const [sessionsLoaded, setSessionsLoaded] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
-  const [input, setInput] = useState("");
+  const draft = useChatDraft();
+  const setInput = draft.set;
+  const [selectedFiles, setSelectedFiles] = useState<SelectedAgentFile[]>([]);
+  const conversationFiles = useRef(new Map<string, SelectedAgentFile[]>());
+  useEffect(() => { conversationFiles.current.clear(); setSelectedFiles([]); }, [userUUID]);
+  const [attachmentsEnabled, setAttachmentsEnabled] = useState(false);
+  const [attachmentAction, setAttachmentAction] = useState<AgentAttachmentAction>();
+  const [uploadBusy, setUploadBusy] = useState(false);
+  const [showSupportHelp, setShowSupportHelp] = useState(false);
   const [sessionId, setSessionId] = useState<string>("");
+  useEffect(() => { if (sessionId) conversationFiles.current.set(sessionId, selectedFiles); }, [sessionId, selectedFiles]);
+
   const currentSessionRef = useRef(sessionId);
   currentSessionRef.current = sessionId;
   const [loading, setLoading] = useState(false);
   const [resolvingApproval, setResolvingApproval] = useState<string | null>(null);
+  const [approvalProgress, setApprovalProgress] = useState("");
   const [approvalError, setApprovalError] = useState<string | null>(null);
-  const hasPendingApproval = messages.some(message => message.approval?.status === "pending");
+  const approvalNow = useApprovalClock(messages.map(message => message.approval));
+  const hasPendingApproval = messages.some(message => isPendingApproval(message.approval, approvalNow));
   const [creatingSession, setCreatingSession] = useState(false);
 
   // Voice & Quick-Voice (minimized mascot mode) state
@@ -251,24 +270,33 @@ const ChatBot: React.FC = () => {
       return OPENAI_VOICES.some((option) => option.id === saved) ? saved! : "marin";
     }
   );
-  const [thinkingElapsedSec, setThinkingElapsedSec] = useState<number>(0);
+  const [liveChecklist, setLiveChecklist] = useState<Checklist>();
+  const liveChecklistRef = useRef<Checklist>();
   const [liveSteps, setLiveSteps] = useState<AgentExecutionStep[]>([]);
   const [liveStatus, setLiveStatus] = useState<string>("");
   // Default OFF so zero screen tokens are ever sent unless the instructor opts in
   const [shareScreen, setShareScreen] = useState<boolean>(false);
   const [screenAccess, setScreenAccess] = useState<"checking" | "enabled" | "disabled" | "error">("checking");
+  const [bennySuspended, setBennySuspended] = useState(false);
+  const [suspensionReason, setSuspensionReason] = useState("Your Benny access has been suspended by a LibreTexts administrator. Contact support for help.");
   const screenAccessRequestRef = useRef(0);
   const refreshScreenAccess = useCallback(async () => {
     const requestId = ++screenAccessRequestRef.current;
     let status: "enabled" | "disabled" | "error" = "error";
+    let suspended: boolean | undefined;
+    let filesEnabled = false;
     try {
       const result = await api.getAgentCapabilities();
-      if (!result.err) status = result.screenSharing.enabled ? "enabled" : "disabled";
-    } catch {
+      if (!result.err) { filesEnabled = result.attachments?.enabled === true; status = result.screenSharing.enabled ? "enabled" : "disabled"; suspended = false; }
+    } catch (error: any) {
+      if (error?.response?.data?.code === "BENNY_ACCESS_SUSPENDED") { suspended = true; if (requestId === screenAccessRequestRef.current) setSuspensionReason(error.response.data.errMsg || "Your Benny access has been suspended. Contact support for help."); }
       // Keep page contents private when availability cannot be verified.
     }
     if (requestId !== screenAccessRequestRef.current) return false;
+    if (suspended !== undefined) setBennySuspended(suspended);
     setScreenAccess(status);
+    setAttachmentsEnabled(filesEnabled);
+    if (!filesEnabled) { setSelectedFiles([]); setAttachmentAction(undefined); conversationFiles.current.clear(); }
     if (status !== "enabled") setShareScreen(false);
     return status === "enabled";
   }, []);
@@ -386,19 +414,6 @@ const ChatBot: React.FC = () => {
     }
   }, [isOpen, quickVoice, sessionId, sessionsLoaded]);
 
-  // Live elapsed timer while Benny is thinking / calling MCP tools
-  useEffect(() => {
-    if (!loading) {
-      setThinkingElapsedSec(0);
-      return;
-    }
-    setThinkingElapsedSec(1);
-    const interval = setInterval(() => {
-      setThinkingElapsedSec((prev) => prev + 1);
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [loading]);
-
   // Clean up audio recording & playback on unmount
   useEffect(() => {
     return () => {
@@ -447,7 +462,7 @@ const ChatBot: React.FC = () => {
     messageIdx?: number
   ) => {
     stopSpeaking();
-    if (!text.trim()) return;
+    if (bennySuspended || !text.trim()) return;
     setVoiceError(null);
 
     const requestId = ++speechRequestIdRef.current;
@@ -600,19 +615,21 @@ const ChatBot: React.FC = () => {
   };
 
   const createNewSession = async (cancelVoice = true) => {
+    if (uploadBusy) return;
+    setAttachmentAction(undefined); setShowSupportHelp(false);
     if (cancelVoice) stopVoiceCapture(true);
     setCreatingSession(true);
     try {
       const response = await api.createAgentSession();
       if (!response.err && response.sessionId) {
         setSessionId(response.sessionId);
-        setMessages([]);
+        setMessages([]); setSelectedFiles([]);
         setActivePanel("chat");
         localStorage.setItem(activeSessionKey, response.sessionId);
       } else {
         const fallbackId = `session_${Date.now()}`;
         setSessionId(fallbackId);
-        setMessages([]);
+        setMessages([]); setSelectedFiles([]);
         setActivePanel("chat");
         localStorage.setItem(activeSessionKey, fallbackId);
       }
@@ -620,7 +637,7 @@ const ChatBot: React.FC = () => {
       console.error("❌ Failed to create session:", error);
       const fallbackId = `session_${Date.now()}`;
       setSessionId(fallbackId);
-      setMessages([]);
+      setMessages([]); setSelectedFiles([]);
       setActivePanel("chat");
       localStorage.setItem(activeSessionKey, fallbackId);
     } finally {
@@ -639,6 +656,8 @@ const ChatBot: React.FC = () => {
   };
 
   const handleSelectSession = (session: SavedChatSession) => {
+    if (uploadBusy) return;
+    setSelectedFiles(conversationFiles.current.get(session.sessionId) || []); setAttachmentAction(undefined); setShowSupportHelp(false);
     stopVoiceCapture(true);
     setSessionId(session.sessionId);
     setMessages(session.messages);
@@ -655,6 +674,8 @@ const ChatBot: React.FC = () => {
     targetId: string
   ) => {
     e.stopPropagation();
+    if (uploadBusy) return;
+    conversationFiles.current.delete(targetId);
     if (sessionId === targetId) stopVoiceCapture(true);
 
     // Mark as soft-deleted in MongoDB for analytics
@@ -672,6 +693,7 @@ const ChatBot: React.FC = () => {
 
     if (sessionId === targetId) {
       if (visibleRemaining.length > 0) {
+        setSelectedFiles(conversationFiles.current.get(visibleRemaining[0].sessionId) || []); setAttachmentAction(undefined);
         setSessionId(visibleRemaining[0].sessionId);
         setMessages(visibleRemaining[0].messages);
         localStorage.setItem(activeSessionKey, visibleRemaining[0].sessionId);
@@ -683,24 +705,46 @@ const ChatBot: React.FC = () => {
   };
 
   const handleApproval = async (approvalId: string, approved: boolean) => {
-    if (resolvingApproval) return;
+    if (bennySuspended || resolvingApproval) return;
     setResolvingApproval(approvalId);
+    setApprovalProgress(approved ? "Checking approved actions…" : "Cancelling actions…");
     setApprovalError(null);
     const targetSession = sessionId;
     try {
-      const result = await api.resolveAgentApproval(approvalId, approved);
+      const result = await api.resolveAgentApproval(approvalId, approved, {
+        onStatus: status => {
+          if (currentSessionRef.current === targetSession) setApprovalProgress(status);
+        },
+        onStep: step => {
+          if (currentSessionRef.current === targetSession) setMessages(previous => previous.map(message => message.approval?.id === approvalId ? {
+            ...message, steps: [...(message.steps || []).filter(existing => existing.stepNumber !== step.stepNumber), step],
+          } : message));
+        },
+        onChecklist: checklist => {
+          if (currentSessionRef.current === targetSession) setMessages(previous => previous.map(message => message.approval?.id === approvalId ? { ...message, checklist } : message));
+        },
+      });
       if (result.err) throw new Error(result.errMsg || "Approval failed");
       const updated = messages.map(message => message.approval?.id === approvalId ? {
-        ...message, content: result.response, sources: result.sources, steps: result.steps,
+        ...message, checklist: result.checklist || message.checklist, content: result.response, sources: result.sources, steps: result.steps,
         durationMs: result.durationMs, timestamp: result.timestamp,
         approval: result.approval || { ...message.approval, status: "approved" as const },
       } : message);
       if (currentSessionRef.current === targetSession) setMessages(updated);
       persistSessionUpdate(targetSession, updated);
-    } catch {
+    } catch (error: any) {
+      if (error?.code === "BENNY_ACCESS_SUSPENDED" || error?.response?.data?.code === "BENNY_ACCESS_SUSPENDED") {
+        setBennySuspended(true);
+        const reason = error?.response?.data?.errMsg || error?.message || "Benny access is suspended.";
+        setSuspensionReason(reason);
+        setApprovalError(reason);
+        return;
+      }
       setApprovalError("Could not confirm the outcome. Reload this conversation to check its status before trying again.");
     } finally {
       setResolvingApproval(null);
+      setApprovalProgress("");
+      void refreshScreenAccess();
     }
   };
 
@@ -709,16 +753,24 @@ const ChatBot: React.FC = () => {
     options?: { fromMinimizedVoice?: boolean }
   ) => {
     const trimmed = promptText.trim();
-    if (!trimmed || loading || resolvingApproval || hasPendingApproval) return;
+    if (!trimmed || uploadBusy || bennySuspended || loading || resolvingApproval) return;
 
     const activeId = await ensureSessionId();
 
+    const newAttachments = attachmentsEnabled ? selectedFiles.filter(file => !file.sent).map(file => file.metadata) : [];
     const userMessage: Message = {
       role: "user",
       content: trimmed,
+      ...(newAttachments.length ? { attachments: newAttachments } : {}),
       timestamp: new Date().toISOString(),
     };
+    setSelectedFiles(previous => previous.map(file => ({ ...file, sent: true })));
     const nextMessagesWithUser = [...messages, userMessage];
+    const approvalUpdates = new Map<string, AgentApprovalUpdate>();
+    const applyApprovalUpdates = (items: Message[]) => items.map(message => {
+      const update = message.approval && approvalUpdates.get(message.approval.id);
+      return update ? { ...message, approval: update.approval, ...(update.checklist ? { checklist: update.checklist } : {}) } : message;
+    });
     setMessages(nextMessagesWithUser);
     persistSessionUpdate(activeId, nextMessagesWithUser);
 
@@ -732,6 +784,7 @@ const ChatBot: React.FC = () => {
     }
 
     setLoading(true);
+    setLiveChecklist(undefined); liveChecklistRef.current = undefined;
     setLiveSteps([]);
     setLiveStatus("Planning request with MCP Navigator...");
 
@@ -745,6 +798,12 @@ const ChatBot: React.FC = () => {
         trimmed,
         activeId,
         {
+          onApprovalUpdate: update => {
+            approvalUpdates.set(update.approval.id, update);
+            setMessages(current => applyApprovalUpdates(current));
+            persistSessionUpdate(activeId, applyApprovalUpdates(nextMessagesWithUser));
+          },
+          onChecklist: checklist => { liveChecklistRef.current = checklist; setLiveChecklist(checklist); },
           onStatus: (statusText) => {
             setLiveStatus(statusText);
           },
@@ -752,20 +811,24 @@ const ChatBot: React.FC = () => {
             setLiveSteps((prev) => [...prev, incomingStep]);
           },
         },
-        screenSnapshot
+        screenSnapshot,
+        attachmentsEnabled ? selectedFiles.map(f => f.metadata) : []
       );
 
       if (!response.err) {
+        for (const update of response.approvalUpdates || []) approvalUpdates.set(update.approval.id, update);
+        setAttachmentAction(attachmentsEnabled ? response.attachmentAction : undefined);
         const botMessage: Message = {
           role: "agent",
           content: response.response,
           approval: response.approval,
+          checklist: response.checklist,
           sources: response.sources,
           steps: response.steps || [],
           durationMs: response.durationMs,
           timestamp: response.timestamp || new Date().toISOString(),
         };
-        const finalMessages = [...nextMessagesWithUser, botMessage];
+        const finalMessages = applyApprovalUpdates([...nextMessagesWithUser, botMessage]);
         setMessages(finalMessages);
         persistSessionUpdate(activeId, finalMessages);
 
@@ -789,16 +852,21 @@ const ChatBot: React.FC = () => {
       } else {
         throw new Error("Error fetching chatbot response");
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error("❌ Error sending message:", error);
-      const fallbackReply =
+      const suspended = error?.code === "BENNY_ACCESS_SUSPENDED" || error?.response?.data?.code === "BENNY_ACCESS_SUSPENDED";
+      const reason = error?.response?.data?.errMsg || (error?.code === "BENNY_ACCESS_SUSPENDED" ? error.message : undefined) || "Your Benny access has been suspended by a LibreTexts administrator. Contact support for help.";
+      if (suspended) { setBennySuspended(true); setSuspensionReason(reason); }
+      const fallbackReply = error?.code === "BENNY_CONTEXT_LIMIT" ? "This request is too large for Benny’s context budget. Please split it into smaller requests." : suspended ? reason :
         "I couldn't reach the Benny agent backend right now. Reload this conversation to check its status before trying again; I have not automatically retried your request.";
+      const interruptedChecklist = liveChecklistRef.current as Checklist | undefined;
       const errorMessage: Message = {
         role: "agent",
         content: fallbackReply,
+        checklist: interruptedChecklist ? { ...interruptedChecklist, items: interruptedChecklist.items.map(item => item.status === "running" ? { ...item, status: "uncertain", detail: "Connection lost. Reload to check the outcome before retrying." } : item) } : undefined,
         timestamp: new Date().toISOString(),
       };
-      const finalMessages = [...nextMessagesWithUser, errorMessage];
+      const finalMessages = applyApprovalUpdates([...nextMessagesWithUser, errorMessage]);
       setMessages(finalMessages);
       persistSessionUpdate(activeId, finalMessages);
 
@@ -812,8 +880,10 @@ const ChatBot: React.FC = () => {
       }
     } finally {
       setLoading(false);
+      setLiveChecklist(undefined);
       setLiveSteps([]);
       setLiveStatus("");
+      void refreshScreenAccess();
     }
   };
 
@@ -841,7 +911,7 @@ const ChatBot: React.FC = () => {
 
   /** Native browser recording, with manual click-to-stop and no resampling. */
   const startVoiceCapture = async (mode: "widget" | "minimized") => {
-    if (loading || creatingSession) return;
+    if (bennySuspended || uploadBusy || loading || creatingSession) return;
     if (voiceBusyRef.current) {
       if (isListening || isConnectingMic) stopVoiceCapture(false);
       return;
@@ -991,11 +1061,11 @@ const ChatBot: React.FC = () => {
 
   const handleSendMessage = () => {
     stopVoiceCapture(true);
-    sendPrompt(input);
+    sendPrompt(draft.get());
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       handleSendMessage();
     }
@@ -1028,6 +1098,7 @@ const ChatBot: React.FC = () => {
       i === idx ? { ...m, feedback: nextFeedback } : m
     );
     setMessages(updatedMessages);
+    setShowSupportHelp(nextFeedback === "down");
     if (sessionId) {
       persistSessionUpdate(sessionId, updatedMessages);
       try {
@@ -1096,7 +1167,7 @@ const ChatBot: React.FC = () => {
                   {/* Icon-only Audio Control + Screen Share Toggle */}
                   <Stack direction="horizontal" align="center" gap="xs">
                     {screenAccess !== "disabled" && (
-                        <button
+                        <IconButton iconClassName="items-center justify-center [&>svg]:shrink-0" variant="ghost" size="sm"
                           type="button"
                           onClick={() => setShareScreen((prev) => !prev)}
                           disabled={screenAccess !== "enabled"}
@@ -1113,19 +1184,16 @@ const ChatBot: React.FC = () => {
                           }
                           className={`inline-flex h-7 w-7 items-center justify-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
                             shareScreen
-                              ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-200"
+                              ? "!bg-emerald-100 !text-emerald-800 !ring-1 !ring-emerald-300 hover:!bg-emerald-200 hover:!ring-emerald-400"
                               : "bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-700"
-                          }`}
-                        >
-                          {shareScreen ? (
+                          }`} icon={shareScreen ? (
                             <IconDeviceDesktop size={14} />
                           ) : (
                             <IconDeviceDesktopOff size={14} />
-                          )}
-                        </button>
+                          )} />
                       )}
                       {quickVoice.status === "answered" && (
-                        <button
+                        <IconButton iconClassName="items-center justify-center [&>svg]:shrink-0" variant="ghost" size="sm"
                           type="button"
                           onClick={() =>
                             isSpeaking
@@ -1142,12 +1210,9 @@ const ChatBot: React.FC = () => {
                             isSpeaking
                               ? "bg-primary text-white shadow-xs hover:bg-primary-600"
                               : "bg-slate-100 text-slate-600 hover:bg-primary-50 hover:text-primary"
-                          }`}
-                        >
-                          <IconVolume size={15} />
-                        </button>
+                          }`} icon={<IconVolume size={15} />} />
                       )}
-                      <IconButton
+                      <IconButton iconClassName="items-center justify-center [&>svg]:shrink-0"
                         variant="ghost"
                         size="sm"
                         aria-label="Expand full chat"
@@ -1158,7 +1223,7 @@ const ChatBot: React.FC = () => {
                           setIsOpen(true);
                         }}
                       />
-                      <IconButton
+                      <IconButton iconClassName="items-center justify-center [&>svg]:shrink-0"
                         variant="ghost"
                         size="sm"
                         aria-label="Close voice bubble"
@@ -1182,15 +1247,12 @@ const ChatBot: React.FC = () => {
                           Connecting mic...
                         </span>
                       </div>
-                      <button
+                      <IconButton iconClassName="items-center justify-center [&>svg]:shrink-0" variant="ghost" size="sm"
                         type="button"
                         onClick={() => stopVoiceCapture(true)}
                         className="benny-live-cancel-btn"
                         aria-label="Cancel voice input"
-                        title="Cancel"
-                      >
-                        <IconX size={15} />
-                      </button>
+                        title="Cancel" icon={<IconX size={15} />} />
                     </div>
                   ) : quickVoice.status === "listening" ? (
                     <div className="benny-live-voice-pill">
@@ -1211,24 +1273,18 @@ const ChatBot: React.FC = () => {
                         </span>
                       </div>
                       <div className="flex items-center gap-1.5">
-                        <button
+                        <IconButton iconClassName="items-center justify-center [&>svg]:shrink-0" variant="ghost" size="sm"
                           type="button"
                           onClick={() => stopVoiceCapture(true)}
                           className="benny-live-cancel-ghost-btn"
                           aria-label="Cancel voice input"
-                          title="Cancel"
-                        >
-                          <IconX size={15} />
-                        </button>
-                        <button
+                          title="Cancel" icon={<IconX size={15} />} />
+                        <IconButton iconClassName="items-center justify-center [&>svg]:shrink-0" variant="ghost" size="sm"
                           type="button"
                           onClick={() => stopVoiceCapture(false)}
                           className="benny-live-done-btn"
                           aria-label="Done speaking — send"
-                          title="Done speaking"
-                        >
-                          <IconCheck size={15} />
-                        </button>
+                          title="Done speaking" icon={<IconCheck size={15} />} />
                       </div>
                     </div>
                   ) : quickVoice.status === "transcribing" ? (
@@ -1257,7 +1313,7 @@ const ChatBot: React.FC = () => {
                   {/* Compact Answer */}
                   {quickVoice.status === "answered" && quickVoice.answer && (
                     <div className="benny-markdown max-h-40 overflow-y-auto border-t border-slate-100 pt-2 text-xs leading-relaxed text-slate-800">
-                      <ReactMarkdown
+                      <AgentMarkdown
                         components={{
                           h1: ({ children }) => (
                             <Heading
@@ -1308,7 +1364,7 @@ const ChatBot: React.FC = () => {
                         }}
                       >
                         {normalizeAgentMarkdown(quickVoice.answer)}
-                      </ReactMarkdown>
+                      </AgentMarkdown>
                     </div>
                   )}
                 </Stack>
@@ -1329,11 +1385,11 @@ const ChatBot: React.FC = () => {
               )}
 
               <div className="relative flex items-center justify-center">
-                <button
+                <Button variant="ghost" size="sm"
                   type="button"
                   onClick={toggleChat}
                   aria-label="Open Benny AI Agent"
-                  className="benny-mascot-fab"
+                  className="benny-mascot-fab !p-0 !rounded-full hover:!ring-0 hover:!bg-transparent"
                   title="Click to open Benny; drag to move"
                   {...launcher.dragProps}
                 >
@@ -1354,31 +1410,29 @@ const ChatBot: React.FC = () => {
                       draggable={false}
                     />
                   </div>
-                </button>
+                </Button>
 
                 {/* Mini Mic Action Button on the Mascot Circle */}
-                <button
+                <IconButton variant="ghost" size="sm"
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     startVoiceCapture("minimized");
                   }}
-                  disabled={isTranscribing || loading || creatingSession}
+                  disabled={bennySuspended || isTranscribing || loading || creatingSession}
                   aria-label={
                     isListening && voiceMode === "minimized"
                       ? "Stop listening"
                       : "Speak to Benny without opening chat"
                   }
+                  iconClassName="items-center justify-center"
                   className={`benny-mascot-mic-badge ${
                     isListening && voiceMode === "minimized" ? "listening" : ""
-                  }`}
-                >
-                  {isListening && voiceMode === "minimized" ? (
+                  }`} icon={isListening && voiceMode === "minimized" ? (
                     <IconPlayerStopFilled size={12} />
                   ) : (
                     <IconMicrophone size={14} />
-                  )}
-                </button>
+                  )} />
               </div>
             </div>
           </div>
@@ -1395,7 +1449,7 @@ const ChatBot: React.FC = () => {
             <div className="flex items-center justify-between rounded-t-2xl border-b border-slate-200 bg-white px-4 py-3">
               <Stack direction="horizontal" align="center" gap="sm">
                 {activePanel !== "chat" ? (
-                  <IconButton
+                  <IconButton iconClassName="items-center justify-center [&>svg]:shrink-0"
                     variant="ghost"
                     size="sm"
                     aria-label="Back to chat"
@@ -1462,7 +1516,7 @@ const ChatBot: React.FC = () => {
             {/* Right Header Controls: Voice Lab (SuperAdmin only), + (New Chat), ☰ (History), ✕ (Close) */}
             <Stack direction="horizontal" align="center" gap="xs">
               {isSuperAdmin && (
-                <IconButton
+                <IconButton iconClassName="items-center justify-center [&>svg]:shrink-0"
                   variant={activePanel === "voices" ? "secondary" : "ghost"}
                   size="sm"
                   aria-label="Test Voices"
@@ -1476,7 +1530,7 @@ const ChatBot: React.FC = () => {
                   }
                 />
               )}
-              <IconButton
+              <IconButton iconClassName="items-center justify-center [&>svg]:shrink-0"
                 variant="ghost"
                 size="sm"
                 aria-label="New chat"
@@ -1487,7 +1541,7 @@ const ChatBot: React.FC = () => {
                 disabled={creatingSession}
               />
               <div className="relative">
-                <IconButton
+                <IconButton iconClassName="items-center justify-center [&>svg]:shrink-0"
                   variant={activePanel === "history" ? "secondary" : "ghost"}
                   size="sm"
                   aria-label={
@@ -1517,7 +1571,7 @@ const ChatBot: React.FC = () => {
                   </span>
                 )}
               </div>
-              <IconButton
+              <IconButton iconClassName="items-center justify-center [&>svg]:shrink-0"
                 variant="ghost"
                 size="sm"
                 aria-label="Minimize Benny"
@@ -1583,7 +1637,7 @@ const ChatBot: React.FC = () => {
                           {v.desc}
                         </Text>
                       </div>
-                      <button
+                      <IconButton iconClassName="items-center justify-center [&>svg]:shrink-0" variant="ghost" size="sm"
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
@@ -1599,14 +1653,11 @@ const ChatBot: React.FC = () => {
                             ? "border-red-200 bg-red-50 text-red-600"
                             : "border-slate-200 bg-slate-50 text-primary hover:bg-primary hover:text-white"
                         }`}
-                        aria-label={`Test ${v.name} voice`}
-                      >
-                        {isPreviewing ? (
+                        aria-label={`Test ${v.name} voice`} icon={isPreviewing ? (
                           <IconPlayerStopFilled size={12} />
                         ) : (
                           <IconPlayerPlayFilled size={12} />
-                        )}
-                      </button>
+                        )} />
                     </div>
                   );
                 })}
@@ -1725,7 +1776,7 @@ const ChatBot: React.FC = () => {
                             </Stack>
                           </div>
 
-                          <IconButton
+                          <IconButton iconClassName="items-center justify-center [&>svg]:shrink-0"
                             variant="ghost"
                             size="sm"
                             aria-label="Delete conversation"
@@ -1778,11 +1829,11 @@ const ChatBot: React.FC = () => {
 
                   <Stack direction="vertical" gap="xs" className="w-full">
                     {SUGGESTED_PROMPTS.map((prompt) => (
-                      <button
+                      <Button variant="ghost" size="sm"
                         key={prompt}
                         type="button"
                         onClick={() => sendPrompt(prompt)}
-                        disabled={!sessionId || loading || isTranscribing}
+                        disabled={uploadBusy || bennySuspended || !sessionId || loading || isTranscribing}
                         className="flex w-full items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-left text-xs font-medium text-slate-700 transition-colors hover:border-primary-300 hover:bg-primary-50/50 hover:text-primary disabled:opacity-50"
                       >
                         <span className="truncate">{prompt}</span>
@@ -1790,7 +1841,7 @@ const ChatBot: React.FC = () => {
                           size={14}
                           className="ml-2 flex-shrink-0 text-primary"
                         />
-                      </button>
+                      </Button>
                     ))}
                   </Stack>
                 </div>
@@ -1837,11 +1888,14 @@ const ChatBot: React.FC = () => {
                           }`}
                         >
                           {!isUser && ((msg.steps?.length || 0) > 0 || msg.durationMs !== undefined) && (
-                            <ChainOfThought steps={msg.steps || []} durationMs={msg.durationMs} waiting={msg.approval?.status === "pending"} />
+                            <ChainOfThought steps={msg.steps || []}
+                              durationMs={resolvingApproval === msg.approval?.id ? undefined : msg.durationMs}
+                              running={!!msg.approval && resolvingApproval === msg.approval.id}
+                              status={approvalProgress} waiting={isPendingApproval(msg.approval, approvalNow)} />
                           )}
 
                           <div
-                            className={`rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed transition-all ${
+                            className={`min-w-0 max-w-full rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed transition-all ${
                               isUser
                                 ? "rounded-br-sm bg-primary text-white shadow-xs"
                                 : isThisMessageSpeaking
@@ -1850,6 +1904,7 @@ const ChatBot: React.FC = () => {
                             }`}
                           >
                             {isUser ? (
+                              <>
                               <Text
                                 size="sm"
                                 color="inherit"
@@ -1857,9 +1912,21 @@ const ChatBot: React.FC = () => {
                               >
                                 {msg.content}
                               </Text>
+                              {msg.attachments?.length ? <ul aria-label="Message attachments" className="m-0! mt-2! list-none! space-y-1 p-0!">{msg.attachments.map(file => <li key={file.id} className="flex items-center gap-2 rounded-lg border border-white/30 px-2 py-1 text-xs">
+                                <span className="min-w-0 flex-1 break-all">{file.name} · {Math.max(1, Math.round(file.size / 1000))} KB</span>
+                                {selectedFiles.some(local => local.metadata.id === file.id) && <IconButton size="sm" variant="ghost" className="text-white!" aria-label={`Remove ${file.name} from conversation`} disabled={loading || uploadBusy || hasPendingApproval} icon={<IconX size={14} />} onClick={() => {
+                                  setSelectedFiles(previous => previous.filter(local => local.metadata.id !== file.id));
+                                  setAttachmentAction(previous => {
+                                    if (!previous) return previous;
+                                    const remaining = previous.attachments.filter(item => item.id !== file.id);
+                                    return remaining.length ? { ...previous, attachments: remaining } : undefined;
+                                  });
+                                }} />}
+                              </li>)}</ul> : null}
+                              </>
                             ) : (
                               <div className="benny-markdown max-w-none text-slate-800">
-                                <ReactMarkdown
+                                <AgentMarkdown
                                   components={{
                                     h1: ({ children }) => (
                                       <Heading
@@ -1910,14 +1977,19 @@ const ChatBot: React.FC = () => {
                                   }}
                                 >
                                   {normalizeAgentMarkdown(msg.content)}
-                                </ReactMarkdown>
+                                </AgentMarkdown>
                               </div>
                             )}
                           </div>
 
+                          {!isUser && msg.checklist && <AgentChecklist checklist={msg.checklist}
+                            approvalExpired={msg.approval?.status === "expired" || (
+                              msg.approval?.status === "pending" && resolvingApproval !== msg.approval.id &&
+                              Date.parse(msg.approval.expiresAt) <= approvalNow
+                            )} />}
                           {!isUser && msg.approval && (
-                            <Confirmation approval={msg.approval} busy={Boolean(resolvingApproval)}
-                              processing={resolvingApproval === msg.approval.id} error={approvalError} onDecision={handleApproval} />
+                            <Confirmation approval={msg.approval} now={approvalNow} busy={loading || Boolean(resolvingApproval)}
+                              processing={resolvingApproval === msg.approval.id} progress={approvalProgress} error={approvalError} onDecision={handleApproval} />
                           )}
 
                           {/* Action icons under agent messages: Audio (Blue when speaking) + Copy + Thumbs Up / Down */}
@@ -1927,7 +1999,7 @@ const ChatBot: React.FC = () => {
 
                             return (
                               <div className="flex items-center gap-1">
-                                <button
+                                <IconButton iconClassName="items-center justify-center [&>svg]:shrink-0" variant="ghost" size="sm"
                                   type="button"
                                   disabled={isAnotherMessageSpeaking}
                                   aria-label={
@@ -1950,12 +2022,9 @@ const ChatBot: React.FC = () => {
                                       : isAnotherMessageSpeaking
                                       ? "cursor-not-allowed text-slate-300 opacity-50"
                                       : "text-slate-400 hover:bg-slate-200/60 hover:text-primary"
-                                  }`}
-                                >
-                                  <IconVolume size={14} />
-                                </button>
+                                  }`} icon={<IconVolume size={14} />} />
 
-                                <button
+                                <IconButton iconClassName="items-center justify-center [&>svg]:shrink-0" variant="ghost" size="sm"
                                   type="button"
                                   aria-label="Copy response"
                                   onClick={() =>
@@ -1965,16 +2034,13 @@ const ChatBot: React.FC = () => {
                                     isCopied
                                       ? "bg-emerald-50 text-emerald-600"
                                       : "text-slate-400 hover:bg-slate-200/60 hover:text-primary"
-                                  }`}
-                                >
-                                  {isCopied ? (
+                                  }`} icon={isCopied ? (
                                     <IconCheck size={14} />
                                   ) : (
                                     <IconCopy size={14} />
-                                  )}
-                                </button>
+                                  )} />
 
-                                <button
+                                <IconButton iconClassName="items-center justify-center [&>svg]:shrink-0" variant="ghost" size="sm"
                                   type="button"
                                   aria-label="Helpful response"
                                   onClick={() =>
@@ -1984,16 +2050,13 @@ const ChatBot: React.FC = () => {
                                     feedback === "up"
                                       ? "bg-primary-50 text-primary"
                                       : "text-slate-400 hover:bg-slate-200/60 hover:text-primary"
-                                  }`}
-                                >
-                                  {feedback === "up" ? (
+                                  }`} icon={feedback === "up" ? (
                                     <IconThumbUpFilled size={14} />
                                   ) : (
                                     <IconThumbUp size={14} />
-                                  )}
-                                </button>
+                                  )} />
 
-                                <button
+                                <IconButton iconClassName="items-center justify-center [&>svg]:shrink-0" variant="ghost" size="sm"
                                   type="button"
                                   aria-label="Unhelpful response"
                                   onClick={() =>
@@ -2003,14 +2066,11 @@ const ChatBot: React.FC = () => {
                                     feedback === "down"
                                       ? "bg-red-50 text-red-600"
                                       : "text-slate-400 hover:bg-slate-200/60 hover:text-red-500"
-                                  }`}
-                                >
-                                  {feedback === "down" ? (
+                                  }`} icon={feedback === "down" ? (
                                     <IconThumbDownFilled size={14} />
                                   ) : (
                                     <IconThumbDown size={14} />
-                                  )}
-                                </button>
+                                  )} />
                               </div>
                             );
                           })()}
@@ -2082,6 +2142,8 @@ const ChatBot: React.FC = () => {
                     );
                   })}
 
+                  {attachmentsEnabled && <AgentAttachmentConfirmation key={sessionId} files={selectedFiles} onFilesChange={setSelectedFiles} request={attachmentAction} onRequestChange={setAttachmentAction} disabled={bennySuspended || loading || !!resolvingApproval || hasPendingApproval} onBusyChange={setUploadBusy} />}
+
                   {loading && (
                     <div className="flex w-full items-start gap-2.5">
                       <Avatar
@@ -2094,7 +2156,8 @@ const ChatBot: React.FC = () => {
                         }}
                       />
                       <div className="min-w-0 flex-1 max-w-[92%]">
-                        <ChainOfThought steps={liveSteps} running durationMs={thinkingElapsedSec * 1000} status={liveStatus} />
+                        {liveChecklist && <AgentChecklist checklist={liveChecklist} />}
+                        <ChainOfThought steps={liveSteps} running status={liveStatus} />
                       </div>
                     </div>
                   )}
@@ -2105,11 +2168,16 @@ const ChatBot: React.FC = () => {
 
           {/* Footer Input Bar — Switches to Connecting / Live Waveform Pill when Mic is Active */}
           {activePanel === "chat" && (
-            <div className="rounded-b-2xl border-t border-slate-200 bg-white px-3 pt-2 pb-3">
+            <div className="max-h-[70%] shrink-0 overflow-y-auto rounded-b-2xl border-t border-slate-200 bg-white px-3 pt-2 pb-3">
+              {showSupportHelp && <Alert variant="info" className="mb-2" message="Didn't get a useful answer? Try rephrasing your question, or contact our support team. Your conversation is not sent automatically." dismissible onDismiss={() => setShowSupportHelp(false)} action={{ label: "Contact support", onClick: () => window.open("/support/contact", "_blank", "noopener,noreferrer") }} />}
+
+              {bennySuspended && <p role="alert" className="mb-2 text-sm text-red-700">{suspensionReason}</p>}
+              {hasPendingApproval && <Alert variant="info" className="mb-2" message="Changes awaiting approval. You can ask questions, request changes, or cancel. Use Approve on the card to apply the changes." />}
+              <AgentAttachmentPicker enabled={attachmentsEnabled} resetKey={sessionId} files={selectedFiles} onFilesChange={setSelectedFiles} onRequestChange={setAttachmentAction} disabled={bennySuspended || loading || uploadBusy || !!resolvingApproval || hasPendingApproval}>
               {/* Default-OFF Current Screen Sharing Toggle Pill */}
               {screenAccess !== "disabled" && (
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <button
+              <div className="min-w-0 flex-1">
+                <Button variant="ghost" size="sm"
                   type="button"
                   onClick={() => setShareScreen((prev) => !prev)}
                   disabled={screenAccess !== "enabled"}
@@ -2121,7 +2189,7 @@ const ChatBot: React.FC = () => {
                   }
                   className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors disabled:cursor-not-allowed ${
                     shareScreen
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                      ? "!border-emerald-200 !bg-emerald-50 !text-emerald-800 hover:!bg-emerald-100"
                       : "border-slate-200 bg-slate-50 text-slate-500 hover:border-slate-300 hover:bg-slate-100 hover:text-slate-700"
                   }`}
                 >
@@ -2143,10 +2211,11 @@ const ChatBot: React.FC = () => {
                       <span>{screenAccessMessage || "Share current screen: Off"}</span>
                     </>
                   )}
-                </button>
+                </Button>
               </div>
               )}
 
+              </AgentAttachmentPicker>
               {voiceError && <p role="alert" className="mb-2 text-sm text-red-700">{voiceError}</p>}
               {isConnectingMic && voiceMode === "widget" ? (
                 <div className="benny-live-voice-pill">
@@ -2156,15 +2225,12 @@ const ChatBot: React.FC = () => {
                       Connecting mic...
                     </span>
                   </div>
-                  <button
+                  <IconButton iconClassName="items-center justify-center [&>svg]:shrink-0" variant="ghost" size="sm"
                     type="button"
                     onClick={() => stopVoiceCapture(true)}
                     className="benny-live-cancel-btn"
                     aria-label="Cancel voice recording"
-                    title="Cancel"
-                  >
-                    <IconX size={16} />
-                  </button>
+                    title="Cancel" icon={<IconX size={16} />} />
                 </div>
               ) : isListening && voiceMode === "widget" ? (
                 <div className="benny-live-voice-pill">
@@ -2186,24 +2252,18 @@ const ChatBot: React.FC = () => {
                   </div>
 
                   <div className="flex items-center gap-1.5">
-                    <button
+                    <IconButton iconClassName="items-center justify-center [&>svg]:shrink-0" variant="ghost" size="sm"
                       type="button"
                       onClick={() => stopVoiceCapture(true)}
                       className="benny-live-cancel-ghost-btn"
                       aria-label="Cancel voice recording"
-                      title="Cancel"
-                    >
-                      <IconX size={16} />
-                    </button>
-                    <button
+                      title="Cancel" icon={<IconX size={16} />} />
+                    <IconButton iconClassName="items-center justify-center [&>svg]:shrink-0" variant="ghost" size="sm"
                       type="button"
                       onClick={() => stopVoiceCapture(false)}
                       className="benny-live-done-btn"
                       aria-label="Done speaking — transcribe"
-                      title="Done speaking"
-                    >
-                      <IconCheck size={16} />
-                    </button>
+                      title="Done speaking" icon={<IconCheck size={16} />} />
                   </div>
                 </div>
               ) : isTranscribing && voiceMode === "widget" ? (
@@ -2214,17 +2274,14 @@ const ChatBot: React.FC = () => {
                       Transcribing...
                     </span>
                   </div>
-                  <button
+                  <IconButton iconClassName="items-center justify-center [&>svg]:shrink-0" variant="ghost" size="sm"
                     type="button"
                     onClick={() => stopVoiceCapture(true)}
                     className="benny-live-cancel-btn"
-                    aria-label="Cancel transcription"
-                  >
-                    <IconX size={16} />
-                  </button>
+                    aria-label="Cancel transcription" icon={<IconX size={16} />} />
                 </div>
               ) : (
-                <div className="benny-input-row flex items-center gap-2">
+                <ChatDraft draft={draft}>{({ field, hasText }) => <div className="benny-input-row flex items-center gap-2">
                   <div className="flex-1">
                     <Input
                       name="benny-prompt"
@@ -2237,20 +2294,18 @@ const ChatBot: React.FC = () => {
                           ? "Ask Benny or request an action..."
                           : "Starting session..."
                       }
-                      value={input}
-                      onChange={(e) => setInput(e.target.value)}
+                      maxLength={16000}
+                      {...field}
                       onKeyDown={handleKeyDown}
-                      disabled={!sessionId || loading || isTranscribing}
+                      disabled={uploadBusy || bennySuspended || !sessionId || loading || isTranscribing}
                       rightIcon={
-                        <button
+                        <IconButton variant="ghost" size="sm"
                           type="button"
                           onClick={() => startVoiceCapture("widget")}
-                          disabled={!sessionId || loading || isTranscribing}
+                          disabled={uploadBusy || bennySuspended || !sessionId || loading || isTranscribing}
                           aria-label="Voice input"
-                          className="benny-inline-mic-btn"
-                        >
-                          <IconMicrophone size={17} />
-                        </button>
+                          iconClassName="items-center justify-center"
+                          className="benny-inline-mic-btn" icon={<IconMicrophone size={16} />} />
                       }
                     />
                   </div>
@@ -2261,10 +2316,11 @@ const ChatBot: React.FC = () => {
                     iconClassName="items-center justify-center"
                     icon={<IconSend size={18} className="-translate-x-[1px] translate-y-[1px]" />}
                     onClick={handleSendMessage}
-                    disabled={!sessionId || loading || !input.trim() || hasPendingApproval || Boolean(resolvingApproval)}
+                    disabled={uploadBusy || bennySuspended || !sessionId || loading || !hasText || Boolean(resolvingApproval)}
                     loading={loading}
+                    className="benny-loading-control"
                   />
-                </div>
+                </div>}</ChatDraft>
               )}
             </div>
           )}
