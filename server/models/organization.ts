@@ -69,6 +69,7 @@ export interface OrganizationInterface extends Document {
   FEAT_AssetTagsManager?: boolean;
   FEAT_PedagogyProjectTags?: boolean;
   FEAT_RecordSearchQueries?: boolean;
+  centralIdentityOrgID?: number;
 }
 
 /**
@@ -309,6 +310,10 @@ const OrganizationSchema = new Schema<OrganizationInterface>(
      * Whether the Record Search Queries feature is enabled.
      */
     FEAT_RecordSearchQueries: Boolean,
+    /**
+     * LibreOne organization id this org maps to. Campus admin roles sync to it.
+     */
+    centralIdentityOrgID: Number,
   },
   {
     timestamps: true,

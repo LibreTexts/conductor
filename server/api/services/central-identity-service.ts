@@ -166,8 +166,12 @@ export default class CentralIdentityService {
         return this.instance.delete(`/users/${userId}`);
     }
 
-    async updateUserAdminRole(userId: string, orgId: string, adminRole: string) {
+    async updateUserAdminRole(userId: string, orgId: number | string, adminRole: string) {
         return this.instance.post(`/users/${userId}/organizations/${orgId}/admin-role`, { admin_role: adminRole });
+    }
+
+    async deleteUserAdminRole(userId: string, orgId: number | string) {
+        return this.instance.delete(`/users/${userId}/organizations/${orgId}/admin-role`);
     }
 
     async updateUserAcademyAccess(userId: string, data: { academy_online: number; academy_online_expires_in_days: number }) {
