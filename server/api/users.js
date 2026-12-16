@@ -10,6 +10,54 @@ import User, { DEFAULT_PINNED_PROJECTS } from '../models/user.js';
 import conductorErrors from '../conductor-errors.js';
 import authAPI from './auth.js';
 import { getPaginationOffset } from '../util/helpers.js';
+import Organization from '../models/organization.js';
+import CentralIdentityService from './services/central-identity-service.js';
+
+const libreOne = new CentralIdentityService();
+
+const hasCampusAdminRole = (user, orgID) =>
+    Array.isArray(user.roles) && user.roles.some((r) => r.org === orgID && r.role === 'campusadmin');
+
+/**
+ * Mirrors a campus admin grant/revoke to LibreOne's user_organization.admin_role.
+ * Throws if LibreOne rejects the write so the caller can leave Conductor unchanged.
+ * @returns {Promise<boolean>} true if LibreOne was written.
+ */
+async function syncCampusAdminToLibreOne(user, orgID, isAdmin) {
+    if (!libreOne.isConfigured()) {
+        // A skipped grant leaves LibreOne under-privileged (safe); a skipped revoke would leave an admin behind.
+        if (isAdmin) return false;
+        throw new Error('LibreOne is not configured; refusing to revoke a campus admin role it may still hold');
+    }
+    const org = await Organization.findOne({ orgID: { $eq: orgID } }, { centralIdentityOrgID: 1 }).lean();
+    if (!user.centralID || !org?.centralIdentityOrgID) {
+        // Without both links Conductor never wrote an admin role to LibreOne, so there is nothing to revoke.
+        logger.warn({ uuid: user.uuid, orgID }, "Campus admin role not synced to LibreOne: user or org has no LibreOne link");
+        return false;
+    }
+    if (isAdmin) {
+        await libreOne.updateUserAdminRole(user.centralID, org.centralIdentityOrgID, 'org_admin');
+        return true;
+    }
+    try {
+        await libreOne.deleteUserAdminRole(user.centralID, org.centralIdentityOrgID);
+    } catch (err) {
+        if (err?.response?.status !== 404) throw err; // no LibreOne membership means nothing to revoke
+    }
+    return true;
+}
+
+/**
+ * Best-effort undo of a LibreOne write after the Conductor write failed.
+ * shortcut: no durable retry queue; a failed undo is logged at error for a human, add a queue if these show up.
+ */
+async function undoLibreOneSync(user, orgID, isAdmin) {
+    try {
+        await syncCampusAdminToLibreOne(user, orgID, !isAdmin);
+    } catch (err) {
+        logger.error({ err, uuid: user.uuid, orgID, isAdmin }, "LibreOne admin role rollback failed; Conductor and LibreOne are out of sync");
+    }
+}
 
 /**
  * Return basic profile information about the current user.
@@ -903,8 +951,11 @@ const updateUserRole = (req, res) => {
             return reject(new Error('invalid'));
         }
         resolve(User.findOne({ uuid: req.body.uuid }).lean())
-    }).then((user) => {
+    }).then(async (user) => {
         if (user) {
+            const isAdmin = req.body.role === 'campusadmin';
+            const synced = hasCampusAdminRole(user, req.body.orgID) !== isAdmin
+                && await syncCampusAdminToLibreOne(user, req.body.orgID, isAdmin);
             let newRoles = [];
             let reqRole = {
                 org: req.body.orgID,
@@ -918,9 +969,16 @@ const updateUserRole = (req, res) => {
                 // Init roles with new requested role
                 newRoles.push(reqRole);
             }
-            return User.updateOne({ uuid: req.body.uuid }, {
-                roles: newRoles
-            });
+            let ok = false;
+            try {
+                const updateRes = await User.updateOne({ uuid: { $eq: req.body.uuid } }, {
+                    roles: newRoles
+                });
+                ok = updateRes.matchedCount === 1 && updateRes.modifiedCount === 1;
+                return updateRes;
+            } finally {
+                if (synced && !ok) await undoLibreOneSync(user, req.body.orgID, isAdmin);
+            }
         }
         throw(new Error('notfound'));
     }).then((updateRes) => {
@@ -972,16 +1030,25 @@ const deleteUserRole = async (req, res) => {
         });
       }
       
+      const synced = hasCampusAdminRole(user, req.body.orgID)
+        && await syncCampusAdminToLibreOne(user, req.body.orgID, false);
+
       let newRoles = [];
       if (user.roles && Array.isArray(user.roles)) {
         newRoles = user.roles.filter((item) => item.org !== req.body.orgID);
       }
-    
-      const updateRes = await User.updateOne(
-        { uuid: req.body.uuid }, 
-        { roles: newRoles }
-      );
-      
+
+      let updateRes = null;
+      try {
+        updateRes = await User.updateOne(
+          { uuid: req.body.uuid },
+          { roles: newRoles }
+        );
+      } finally {
+        const ok = updateRes?.matchedCount === 1 && updateRes?.modifiedCount === 1;
+        if (synced && !ok) await undoLibreOneSync(user, req.body.orgID, false);
+      }
+
       if (updateRes.matchedCount === 1 && updateRes.modifiedCount === 1) {
         return res.send({
           err: false,
