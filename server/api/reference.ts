@@ -537,7 +537,7 @@ async function addBookPageAsReference(
   }
 }
 
-/** 404 shared by the public routes, so an unlisted book looks like a missing one. */
+/** 404 shared by the public routes. */
 const sendPublicNotFound = (res: Response) =>
   res.status(404).send({
     err: true,
@@ -545,8 +545,9 @@ const sendPublicNotFound = (res: Response) =>
   });
 
 /**
- * Public (library script). Only books listed in the Commons catalog are
- * served; editing stays member-only on the `/projects/...` routes.
+ * Public (library script, which never has auth context). Served for any book
+ * with a project, published or not: reference data is deliberately public.
+ * Editing stays member-only on the `/projects/...` routes.
  */
 async function getReferencePageDetails(
   req: ZodReqWithOptionalUser<
@@ -567,10 +568,7 @@ async function getReferencePageDetails(
       libreCoverID: { $in: candidateCoverIDs },
       libreLibrary: { $eq: library },
     });
-    if (
-      !project ||
-      !(await isInCommonsCatalog(`${library}-${project.libreCoverID}`))
-    ) {
+    if (!project) {
       return sendPublicNotFound(res);
     }
 
@@ -630,7 +628,7 @@ async function getReferencePageDetails(
   }
 }
 
-/** Public (library script); same Commons-catalog gate as getReferencePageDetails. */
+/** Public (library script); served for any book, like getReferencePageDetails. */
 async function getReferenceItems(
   req: ZodReqWithOptionalUser<z.infer<typeof GetReferenceProjectsSchema>>,
   res: Response,
@@ -647,14 +645,22 @@ async function getReferenceItems(
 
 
     const { linkedBook } = await getReferencePermissions(projectID, null, req.user, { useProjectOwnBookID: true });
-    if (!linkedBook || !(await isInCommonsCatalog(linkedBook))) {
+    if (!linkedBook) {
       return sendPublicNotFound(res);
     }
 
+    // Unpublished (Workbench/Sandbox) books are mostly Private pages, which the
+    // public TOC drops, leaving the script no page to attach references to. So
+    // they get the full TOC, accepting that private page titles and IDs become
+    // public, per the decision that reference data is public. Published books
+    // keep the public TOC, which is shared across containers in Mongo; the full
+    // TOC is only cached in-process, so using it for every page view would
+    // multiply CXOne calls.
+    const includeRestricted = !(await isInCommonsCatalog(linkedBook));
     const [referenceItems, usage, bookToc] = await Promise.all([
       getReferenceItemsService(projectID),
       getReferencesUsage({ projectID, showPageRefs: true }),
-      new BookService({ bookID: linkedBook }).getBookTOCNew({ includeRestricted: false }), // for public reference endpoint, assume no restricted content should be visible
+      new BookService({ bookID: linkedBook }).getBookTOCNew({ includeRestricted }),
     ]);
 
     // One pass over the scan results; a later entry for the same page wins
