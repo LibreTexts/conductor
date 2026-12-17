@@ -268,8 +268,11 @@ export default function useShapeshift({
     if (isRunning(job?.status)) return "in-progress";
     if (job?.status === "failed") return "failed";
     if (job?.status === "finished" || exportInfo?.lastCompiled) return "finished";
+    // Files on the downloads host prove a compile happened even when Conductor
+    // has no record of it, e.g. one an author ran on the library directly.
+    if (exports.some((e) => e.available)) return "finished";
     return "never-compiled";
-  }, [compileMutation.isPending, job?.status, exportInfo?.lastCompiled]);
+  }, [compileMutation.isPending, job?.status, exportInfo?.lastCompiled, exports]);
 
   const previousStatus = useRef<CompileStatus | undefined>(undefined);
 

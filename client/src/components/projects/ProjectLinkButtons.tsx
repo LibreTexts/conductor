@@ -72,17 +72,15 @@ const ProjectLinkButtons: React.FC<ProjectLinkButtonsProps> = ({
   const [showCompileDrawer, setShowCompileDrawer] = useState(false);
   const [showPublishDrawer, setShowPublishDrawer] = useState(false);
   const validBook = libreCoverID && libreLibrary;
-  const canCompile = !!validBook && hasCommonsBook && isProjectMemberOrAdmin;
+  const canCompile = !!validBook && isProjectMemberOrAdmin;
   const user = useTypedSelector((state) => state.user);
   // Publishing moves pages on the library and flips the project public, so it
   // is the publishing team's tool rather than any member's.
   //
-  // Deliberately not gated on `hasCommonsBook`, unlike compiling: a book earns
-  // its Commons record by sitting under a sync root and being publicly
-  // readable, which is what steps 2 and 3 of this flow do. Requiring the record
-  // up front would hide the button on exactly the books that still need
-  // publishing. Only the compile step needs a Book row, and it says so when the
-  // row is missing.
+  // Deliberately not gated on `hasCommonsBook`: a book earns its Commons record
+  // by sitting under a sync root and being publicly readable, which is what
+  // steps 2 and 3 of this flow do. Requiring the record up front would hide the
+  // button on exactly the books that still need publishing.
   const canPublish = !!validBook && user.isSuperAdmin;
   const isPublished = isProjectPublished(project);
 
@@ -168,10 +166,9 @@ const ProjectLinkButtons: React.FC<ProjectLinkButtonsProps> = ({
             />
           </>
         )}
-        {/* `hasCommonsBook` gates this on a Book record actually existing for
-            `${libreLibrary}-${libreCoverID}`. Shapeshift would happily accept a
-            job for an unpublished book, but there is no Book row to record the
-            job ID against, so the drawer could never show its progress. */}
+        {/* Not gated on `hasCommonsBook`: authors compile work-in-progress
+            books on the library, so the drawer serves unpublished books too.
+            The server tracks their compile state on the Project instead. */}
         {canCompile && (
           <DavisButton
             variant="primary"

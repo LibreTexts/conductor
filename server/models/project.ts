@@ -160,6 +160,16 @@ export interface ProjectInterfaceRaw {
   sourceLanguage?: string;
   batchUpdateJobs?: ProjectBookBatchUpdateJob[];
   publishing?: ProjectPublishingState;
+  /** Compile state for a book Commons has not synced yet. See the schema field. */
+  exportInfo?: {
+    isCompiled?: boolean;
+    lastCompiled?: number;
+    compiledBy?: string;
+    contentPageCount?: number;
+    lastJobID?: string;
+    lastJobSubmittedAt?: Date;
+    lastJobSubmittedBy?: string;
+  };
 }
 
 export interface ProjectInterface extends ProjectInterfaceRaw, Document {};
@@ -572,6 +582,20 @@ const ProjectSchema = new Schema<ProjectInterface>(
         { _id: false }
       ),
       required: false,
+    },
+    /**
+     * Shapeshift compile state for the project's book while it has no Commons
+     * Book row (unpublished/work-in-progress). Same shape as `Book.exportInfo`,
+     * which takes precedence once the book is synced.
+     */
+    exportInfo: {
+      isCompiled: Boolean,
+      lastCompiled: Number,
+      compiledBy: String,
+      contentPageCount: Number,
+      lastJobID: String,
+      lastJobSubmittedAt: Date,
+      lastJobSubmittedBy: String,
     },
   },
   {
