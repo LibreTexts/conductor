@@ -16,15 +16,17 @@ type CcLicenseKey = (typeof CC_LICENSE_KEYS)[number];
 
 /**
  * Creative Commons license compatibility matrix.
- * Rows = source license, columns = page/destination license.
+ * Indexed [adapting][original]: may a work under the row license include or adapt
+ * material under the column license? NC material only goes into NC works, SA only into
+ * the same SA license, ND into nothing, and PD works hold only PD material.
  * @see CC License Compatibility Chart
  */
 const CC_COMPATIBILITY_MATRIX: Record<CcLicenseKey, Record<CcLicenseKey, boolean>> = {
   publicdomain: {
     publicdomain: true,
-    ccby: true,
+    ccby: false,
     ccbysa: false,
-    ccbync: true,
+    ccbync: false,
     ccbynd: false,
     ccbyncsa: false,
     ccbyncnd: false,
@@ -33,7 +35,7 @@ const CC_COMPATIBILITY_MATRIX: Record<CcLicenseKey, Record<CcLicenseKey, boolean
     publicdomain: true,
     ccby: true,
     ccbysa: false,
-    ccbync: true,
+    ccbync: false,
     ccbynd: false,
     ccbyncsa: false,
     ccbyncnd: false,
@@ -42,7 +44,7 @@ const CC_COMPATIBILITY_MATRIX: Record<CcLicenseKey, Record<CcLicenseKey, boolean
     publicdomain: true,
     ccby: true,
     ccbysa: true,
-    ccbync: true,
+    ccbync: false,
     ccbynd: false,
     ccbyncsa: false,
     ccbyncnd: false,
@@ -60,7 +62,7 @@ const CC_COMPATIBILITY_MATRIX: Record<CcLicenseKey, Record<CcLicenseKey, boolean
     publicdomain: true,
     ccby: true,
     ccbysa: false,
-    ccbync: true,
+    ccbync: false,
     ccbynd: false,
     ccbyncsa: false,
     ccbyncnd: false,
@@ -164,7 +166,7 @@ export function areLicensesCompatible(
 
   if (!ccKeyAdption || !ccKeyOrigin) return null;
 
-  // Rows = original/source, columns = adapting/destination
+  // Rows = adapting, columns = original (see CC_COMPATIBILITY_MATRIX).
   const compatible = CC_COMPATIBILITY_MATRIX[ccKeyAdption][ccKeyOrigin];
   if (!compatible) return false;
 
