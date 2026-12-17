@@ -69,6 +69,42 @@ export const BulkUpdateRestackerLicenseSchema = z.object({
     .transform(dropUnusedVersion),
 });
 
+/** One license to write; "" (clear) isn't accepted when applying a plan. */
+const planLicenseFields = {
+  license: z.string().refine((value) => LICENSE_KEYS.includes(value), {
+    message: "Unknown license.",
+  }),
+  version: z.string().optional(),
+};
+
+const planLicenseSchema = z
+  .object(planLicenseFields)
+  .refine(hasRequiredLicenseVersion, licenseVersionError)
+  .transform(dropUnusedVersion);
+
+const planAssignmentSchema = z
+  .object({ pageID: z.string().min(1), ...planLicenseFields })
+  .refine(hasRequiredLicenseVersion, licenseVersionError)
+  .transform(dropUnusedVersion);
+
+export const ApplyRestackerLicensePlanSchema = z.object({
+  params: z.object({
+    projectID: z.string().length(10),
+  }),
+  body: z
+    .object({
+      /** New book (cover page) license, written after every page. */
+      book: planLicenseSchema.optional(),
+      assignments: z
+        .array(planAssignmentSchema)
+        .max(5000),
+    })
+    .refine((body) => !!body.book || body.assignments.length > 0, {
+      message: "The plan changes nothing.",
+      path: ["assignments"],
+    }),
+});
+
 export const RestackerReloadSchema = z.object({
   params: z.object({
     projectID: z.string().length(10),

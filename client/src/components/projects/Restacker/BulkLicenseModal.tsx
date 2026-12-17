@@ -42,7 +42,7 @@ const SKIP_REASON_TEXT: Record<BulkLicenseSkipReason, string> = {
   conflict: "Incompatible with",
 };
 
-function describeConflicts(conflicts: LicensePairCompliance[]): string {
+export function describeConflicts(conflicts: LicensePairCompliance[]): string {
   return conflicts
     .map((pair) => {
       const other =

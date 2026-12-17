@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { createColumnHelper } from "@libretexts/davis-react-table";
 import LicenseTable, { ROW_HEADER_COLUMN_ID } from "./LicenseTable";
 import LicenseEditor from "./LicenseEditor";
+import LicensePlanModal from "./LicensePlanModal";
+import { proposeLicensePlans } from "./licenseOptimizer";
 
 type Row = { id: string; title: string; status: string };
 
@@ -85,5 +87,33 @@ describe("LicenseEditor", () => {
     ).toBeTruthy();
     // Selects are named by their visible labels, not an aria-label override.
     expect(screen.getByRole("combobox", { name: "License" })).toBeTruthy();
+  });
+});
+
+describe("LicensePlanModal", () => {
+  const lic = (label: string, version: string) => ({
+    label,
+    raw: `licenseversion:${version}`,
+    version: `licenseversion:${version}`,
+  });
+  const plans = proposeLicensePlans(
+    [1, 2].map((n) => ({
+      id: String(n),
+      title: `Chapter ${n}`,
+      pageLicense: lic("ccbyncsa", "40"),
+    })),
+    lic("ccby", "40"),
+  );
+
+  it("offers each plan as a named radio and labels the change table's rows by page", () => {
+    render(<LicensePlanModal open plans={plans} onCancel={() => {}} onApply={() => {}} />);
+
+    const group = screen.getByRole("radiogroup", { name: "Choose a plan" });
+    expect(within(group).getAllByRole("radio")).toHaveLength(plans.length);
+
+    const table = screen.getByRole("table", { name: /License changes in the/ });
+    const rowHeaders = within(table).getAllByRole("rowheader").map((c) => c.textContent);
+    expect(rowHeaders.length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: /^Apply .* Plan$/ })).toBeTruthy();
   });
 });

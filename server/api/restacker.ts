@@ -759,6 +759,151 @@ type BulkLicenseSkipReason =
   | "no-access"
   | "conflict";
 
+/** A page's skip decision, reported back to the client. */
+type LicenseSkip = {
+  pageID: string;
+  reason: BulkLicenseSkipReason;
+  conflicts?: LicenseConflict[];
+};
+
+/** One page's license write in a background license job. */
+type LicenseJobUpdate = {
+  pageID: string;
+  licenseTags: string[];
+  storedLicense: RestackerLicenseLike | undefined;
+};
+
+/**
+ * Loads the project and its restacker for a license change, answering the request
+ * itself (and returning null) when the user can't make it or a refresh is running.
+ */
+async function loadLicenseTarget(
+  projectID: string,
+  user: ZodReqWithUser<unknown>["user"],
+  res: Response,
+) {
+  const project = await Project.findOne({ projectID: { $eq: projectID } });
+  if (!project) {
+    res.status(404).send({ err: true, errMsg: "Project not found" });
+    return null;
+  }
+  if (!projectsAPI.checkProjectMemberPermission(project, user)) {
+    res.status(403).send({
+      err: true,
+      errMsg: "You do not have permission to access this project",
+    });
+    return null;
+  }
+  if (!project.libreLibrary || !project.libreCoverID) {
+    res.status(400).send({
+      err: true,
+      errMsg: "Project does not have access to a LibreTexts book",
+    });
+    return null;
+  }
+  const restacker = await Restacker.findOne({ projectID: { $eq: projectID } });
+  if (!restacker) {
+    res.status(404).send({ err: true, errMsg: "Restacker not found" });
+    return null;
+  }
+  if (RestackerService.isLockActive(restacker)) {
+    res.status(409).send({ err: true, errMsg: LICENSE_BUSY_MSG });
+    return null;
+  }
+  const bookService = new BookService({
+    bookID: `${project.libreLibrary}-${project.libreCoverID}`,
+  });
+  const bookPageIDs = new Set(
+    await bookService.getBookPageIDs({ includeRestricted: true, cache: false }),
+  );
+  return {
+    project,
+    restacker,
+    bookService,
+    bookPageIDs,
+    bookCoverId: project.libreCoverID,
+    pagesById: new Map(restacker.restackerCurrentBook.map((entry) => [entry.id, entry])),
+  };
+}
+
+/**
+ * Starts a background license job under both scan locks and records it as the
+ * restacker's `bulkLicenseJob`. Returns the job ID, or null (after answering 409)
+ * when the locks are taken.
+ */
+async function startLicenseJob(params: {
+  projectID: string;
+  bookService: BookService;
+  updates: LicenseJobUpdate[];
+  /** Written one at a time after every other update (the book cover goes last). */
+  finalUpdates?: LicenseJobUpdate[];
+  requested: number;
+  skipped: number;
+  res: Response;
+}): Promise<string | null> {
+  const { projectID, res } = params;
+  const total = params.updates.length + (params.finalUpdates?.length ?? 0);
+
+  // Hold both tools' locks for the whole job: a refresh flushes the entire page list and
+  // would otherwise overwrite licenses written here, and an Attribution Manager job rewrites
+  // the same pages' tags, so the two would undo each other's edits.
+  const locks = await acquireScanLocks(projectID);
+  if (!locks) {
+    res.status(409).send({ err: true, errMsg: LICENSE_BUSY_MSG });
+    return null;
+  }
+
+  const jobID = randomUUID();
+  try {
+    await Restacker.updateOne(
+      { projectID: { $eq: projectID } },
+      {
+        $set: {
+          bulkLicenseJob: {
+            jobID,
+            status: "running",
+            total,
+            processed: 0,
+            updated: 0,
+            failed: 0,
+            skipped: params.skipped,
+          },
+        },
+      },
+    );
+  } catch (err) {
+    await releaseScanLocks(projectID, locks);
+    throw err;
+  }
+
+  // Updating hundreds of pages takes minutes (two library calls per page), well past
+  // proxy timeouts, so the work runs in the background and the client polls
+  // /restacker/status for `bulkJob`.
+  // runAsBulk: the bulk queue, and shutdown waits for the job and its failure write.
+  runAsBulk(() =>
+    withScanLocks(projectID, locks, () =>
+      runBulkLicenseJob({
+        projectID,
+        jobID,
+        bookService: params.bookService,
+        updates: params.updates,
+        finalUpdates: params.finalUpdates ?? [],
+        requested: params.requested,
+        skipped: params.skipped,
+      }),
+    ).catch(async (err) => {
+      logger.error({ err, projectID, jobID }, "Bulk license update job failed");
+      await Restacker.updateOne(
+        { projectID: { $eq: projectID }, "bulkLicenseJob.jobID": { $eq: jobID } },
+        { $set: { "bulkLicenseJob.status": "failed" } },
+      ).catch((updateErr) => {
+        logger.error({ err: updateErr, projectID, jobID }, "Failed to mark bulk license job failed");
+      });
+    }),
+  );
+  return jobID;
+}
+
 /**
  * Applies one license to many pages at once. Pages whose Source or Content
  * licenses conflict with the proposed license are skipped (never forced), as are
@@ -775,62 +920,14 @@ const bulkUpdateRestackerLicense = async (
     const { projectID } = req.params;
     const { pageIDs, license, version } = req.body;
 
-    const project = await Project.findOne({ projectID: { $eq: projectID } });
-    if (!project) {
-      return res.status(404).send({
-        err: true,
-        errMsg: "Project not found",
-      });
-    }
-    if (!projectsAPI.checkProjectMemberPermission(project, req.user)) {
-      return res.status(403).send({
-        err: true,
-        errMsg: "You do not have permission to access this project",
-      });
-    }
-    if (!project.libreLibrary || !project.libreCoverID) {
-      return res.status(400).send({
-        err: true,
-        errMsg: "Project does not have access to a LibreTexts book",
-      });
-    }
-
-    const restacker = await Restacker.findOne({ projectID: { $eq: projectID } });
-    if (!restacker) {
-      return res.status(404).send({
-        err: true,
-        errMsg: "Restacker not found",
-      });
-    }
-    if (RestackerService.isLockActive(restacker)) {
-      return res.status(409).send({
-        err: true,
-        errMsg: LICENSE_BUSY_MSG,
-      });
-    }
-
-    const bookService = new BookService({
-      bookID: `${project.libreLibrary}-${project.libreCoverID}`,
-    });
-    const bookPageIDs = new Set(
-      await bookService.getBookPageIDs({
-        includeRestricted: true,
-        cache: false,
-      }),
-    );
-    const bookCoverId = project.libreCoverID;
-    const pagesById = new Map(
-      restacker.restackerCurrentBook.map((entry) => [entry.id, entry]),
-    );
+    const target = await loadLicenseTarget(projectID, req.user, res);
+    if (!target) return;
+    const { bookService, bookPageIDs, bookCoverId, pagesById } = target;
     const proposedLicense = buildLicenseFromDraft(license, version);
     const proposedKey = parseLicenseKey(proposedLicense);
     const proposedVersion = parseLicenseVersion(proposedLicense.version);
 
-    const skipped: {
-      pageID: string;
-      reason: BulkLicenseSkipReason;
-      conflicts?: LicenseConflict[];
-    }[] = [];
+    const skipped: LicenseSkip[] = [];
     const toUpdate: string[] = [];
 
     for (const pageID of new Set(pageIDs)) {
@@ -891,64 +988,17 @@ const bulkUpdateRestackerLicense = async (
       return res.send({ err: false, license: responseLicense, queued: 0, skipped });
     }
 
-    // Hold both tools' locks for the whole job: a refresh flushes the entire page list and
-    // would otherwise overwrite licenses written here, and an Attribution Manager job rewrites
-    // the same pages' tags, so the two would undo each other's edits.
-    const locks = await acquireScanLocks(projectID);
-    if (!locks) {
-      return res.status(409).send({
-        err: true,
-        errMsg: LICENSE_BUSY_MSG,
-      });
-    }
-
-    const jobID = randomUUID();
-    try {
-      await Restacker.updateOne(
-        { projectID: { $eq: projectID } },
-        {
-          $set: {
-            bulkLicenseJob: {
-              jobID,
-              status: "running",
-              total: toUpdate.length,
-              processed: 0,
-              updated: 0,
-              failed: 0,
-              skipped: skipped.length,
-            },
-          },
-        },
-      );
-    } catch (err) {
-      await releaseScanLocks(projectID, locks);
-      throw err;
-    }
-
-    // Updating hundreds of pages takes minutes (two library calls per page), well past
-    // proxy timeouts, so the work runs in the background and the client polls
-    // /restacker/status for `bulkJob`.
-    // runAsBulk: the bulk queue, and shutdown waits for the job and its failure write.
-    runAsBulk(() => RestackerService.withLock(projectID, lockID, () =>
-      runBulkLicenseJob({
-        projectID,
-        jobID,
-        bookService,
-        pageIDs: toUpdate,
-        licenseTags: buildLicenseTags(license, version),
-        storedLicense: toRestackerLicense(license, version),
-        requested: pageIDs.length,
-        skipped: skipped.length,
-      }),
-    ).catch(async (err) => {
-      logger.error({ err, projectID, jobID }, "Bulk license update job failed");
-      await Restacker.updateOne(
-        { projectID: { $eq: projectID }, "bulkLicenseJob.jobID": { $eq: jobID } },
-        { $set: { "bulkLicenseJob.status": "failed" } },
-      ).catch((updateErr) => {
-        logger.error({ err: updateErr, projectID, jobID }, "Failed to mark bulk license job failed");
-      });
-    }));
+    const licenseTags = buildLicenseTags(license, version);
+    const storedLicense = toRestackerLicense(license, version);
+    const jobID = await startLicenseJob({
+      projectID,
+      bookService,
+      updates: toUpdate.map((pageID) => ({ pageID, licenseTags, storedLicense })),
+      requested: pageIDs.length,
+      skipped: skipped.length,
+      res,
+    });
+    if (!jobID) return;
 
     return res.send({
       err: false,
@@ -964,20 +1014,174 @@ const bulkUpdateRestackerLicense = async (
 };
 
 /**
- * Writes one license to each page on the library, recording progress and each
+ * Applies a license plan from the Restacker's "Suggest fixes": a license per page and,
+ * optionally, a new book license. Each assignment is re-checked against the plan's book
+ * license and skipped (never forced) when it conflicts. The book license is written last,
+ * after the pages. If it would add a conflict to a page that has none today, the whole plan
+ * is refused (409), so a plan is never half-applied.
+ */
+const applyRestackerLicensePlan = async (
+  req: ZodReqWithUser<
+    z.infer<typeof RestackerValidators.ApplyRestackerLicensePlanSchema>
+  >,
+  res: Response,
+) => {
+  try {
+    const { projectID } = req.params;
+    const { assignments, book } = req.body;
+
+    const target = await loadLicenseTarget(projectID, req.user, res);
+    if (!target) return;
+    const { bookService, bookPageIDs, bookCoverId, pagesById } = target;
+
+    const currentBook = pagesById.get(bookCoverId)?.license;
+    const proposedBook = book ? buildLicenseFromDraft(book.license, book.version) : undefined;
+    const bookChanges =
+      !!proposedBook &&
+      ((parseLicenseKey(currentBook) ?? "") !== (parseLicenseKey(proposedBook) ?? "") ||
+        (parseLicenseVersion(currentBook?.version) ?? "") !==
+          (parseLicenseVersion(proposedBook.version) ?? ""));
+    const effectiveBook = (bookChanges ? proposedBook : currentBook) ?? EMPTY_LICENSE;
+
+    const skipped: LicenseSkip[] = [];
+    const updates: LicenseJobUpdate[] = [];
+    /** Each page's license once the plan is applied. */
+    const finalLicenses = new Map(
+      [...pagesById].map(([id, entry]) => [id, entry.license]),
+    );
+    const seen = new Set<string>();
+
+    for (const { pageID, license, version } of assignments) {
+      if (seen.has(pageID)) continue;
+      seen.add(pageID);
+      const page = pagesById.get(pageID);
+      if (!page) {
+        skipped.push({ pageID, reason: "not-found" });
+        continue;
+      }
+      if (pageID === bookCoverId) {
+        skipped.push({ pageID, reason: "book" });
+        continue;
+      }
+      if (
+        PUBLIC_DOMAIN_PAGE_SUFFIXES.some((s) => page.url?.includes(s)) &&
+        license !== "publicdomain"
+      ) {
+        skipped.push({ pageID, reason: "structural" });
+        continue;
+      }
+      const proposedLicense = buildLicenseFromDraft(license, version);
+      if (
+        (parseLicenseKey(page.license) ?? "") === license &&
+        (parseLicenseVersion(page.license?.version) ?? "") ===
+          (parseLicenseVersion(proposedLicense.version) ?? "")
+      ) {
+        skipped.push({ pageID, reason: "unchanged" });
+        continue;
+      }
+      if (!bookPageIDs.has(pageID)) {
+        skipped.push({ pageID, reason: "no-access" });
+        continue;
+      }
+      const conflicts = findLicenseConflicts({
+        field: "page",
+        proposedLicense,
+        bookLicense: effectiveBook,
+        sourceLicense: page.sourceLicense,
+        contentLicenses: page.contentLicense,
+      });
+      if (conflicts.length > 0) {
+        skipped.push({ pageID, reason: "conflict", conflicts });
+        continue;
+      }
+      const storedLicense = toRestackerLicense(license, version);
+      finalLicenses.set(pageID, storedLicense);
+      updates.push({
+        pageID,
+        licenseTags: buildLicenseTags(license, version),
+        storedLicense,
+      });
+    }
+
+    const finalUpdates: LicenseJobUpdate[] = [];
+    if (book && bookChanges && proposedBook) {
+      // Pages the plan leaves in conflict may conflict with any book license; only refuse
+      // a book license that breaks a page that is fine today. The pages above were checked
+      // against this book, so refusing it refuses the whole plan rather than half-applying it.
+      const newConflicts: LicenseConflict[] = [];
+      for (const [id, entry] of pagesById) {
+        if (id === bookCoverId) continue;
+        const finalLicense = finalLicenses.get(id);
+        if (
+          areLicensesCompatible(proposedBook, finalLicense ?? EMPTY_LICENSE) === false &&
+          areLicensesCompatible(currentBook ?? EMPTY_LICENSE, entry.license ?? EMPTY_LICENSE) !==
+            false
+        ) {
+          newConflicts.push({
+            role: "page",
+            license: finalLicense ?? EMPTY_LICENSE,
+            pageTitle: entry.title,
+          });
+        }
+      }
+      if (newConflicts.length > 0) {
+        const titles = newConflicts
+          .slice(0, 5)
+          .map((c) => `"${c.pageTitle}"`)
+          .join(", ");
+        return res.status(409).send({
+          err: true,
+          errMsg: `The plan's book license would conflict with ${newConflicts.length} page(s) that are compliant today (${titles}${
+            newConflicts.length > 5 ? ", …" : ""
+          }). Reload the license data and suggest fixes again.`,
+          conflicts: newConflicts,
+        });
+      }
+      finalUpdates.push({
+        pageID: bookCoverId,
+        licenseTags: buildLicenseTags(book.license, book.version),
+        storedLicense: toRestackerLicense(book.license, book.version),
+      });
+    }
+
+    const queued = updates.length + finalUpdates.length;
+    if (queued === 0) {
+      return res.send({ err: false, queued: 0, skipped });
+    }
+
+    const jobID = await startLicenseJob({
+      projectID,
+      bookService,
+      updates,
+      finalUpdates,
+      requested: assignments.length + (book ? 1 : 0),
+      skipped: skipped.length,
+      res,
+    });
+    if (!jobID) return;
+
+    return res.send({ err: false, jobID, queued, skipped });
+  } catch (err) {
+    logger.error({ err, projectID: req.params.projectID }, "applyRestackerLicensePlan failed");
+    return conductor500Err(res);
+  }
+};
+
+/**
+ * Writes each update's license to its page on the library, recording progress and each
  * page's stored license as it goes so an interrupted job leaves consistent data.
+ * `finalUpdates` run one at a time after all other pages (the book cover goes last).
  */
 async function runBulkLicenseJob(params: {
   projectID: string;
   jobID: string;
   bookService: BookService;
-  pageIDs: string[];
-  licenseTags: string[];
-  storedLicense: RestackerLicenseLike | undefined;
+  updates: LicenseJobUpdate[];
+  finalUpdates: LicenseJobUpdate[];
   requested: number;
   skipped: number;
 }) {
-  const { projectID, jobID, bookService, pageIDs, licenseTags, storedLicense } = params;
+  const { projectID, jobID, bookService, updates, finalUpdates } = params;
   const jobFilter = {
     projectID: { $eq: projectID },
     "bulkLicenseJob.jobID": { $eq: jobID },
@@ -985,7 +1189,7 @@ async function runBulkLicenseJob(params: {
   let updated = 0;
   let failed = 0;
 
-  const updatePage = async (pageID: string) => {
+  const updatePage = async ({ pageID, licenseTags, storedLicense }: LicenseJobUpdate) => {
     let ok = false;
     try {
       const currentTags = await bookService.getPageTags(pageID);
@@ -1018,7 +1222,7 @@ async function runBulkLicenseJob(params: {
     });
   };
 
-  const queue = [...pageIDs];
+  const queue = [...updates];
   await Promise.all(
     Array.from(
       { length: Math.min(BULK_LICENSE_CONCURRENCY, queue.length) },
@@ -1029,12 +1233,15 @@ async function runBulkLicenseJob(params: {
       },
     ),
   );
+  for (const update of finalUpdates) {
+    await updatePage(update);
+  }
 
   // Counters are set outright at the end in case a progress write was lost.
   await Restacker.updateOne(jobFilter, {
     $set: {
       "bulkLicenseJob.status": "completed",
-      "bulkLicenseJob.processed": pageIDs.length,
+      "bulkLicenseJob.processed": updates.length + finalUpdates.length,
       "bulkLicenseJob.updated": updated,
       "bulkLicenseJob.failed": failed,
     },
@@ -1124,4 +1331,5 @@ export default {
   restackerReload,
   updateRestackerLicense,
   bulkUpdateRestackerLicense,
+  applyRestackerLicensePlan,
 };
