@@ -2,6 +2,8 @@ import logger, { childLogger } from "../../logger.js";
 import { ShapeshiftJob, ShapeshiftJobStatus } from "../../types/Shapeshift.js";
 import axios, { AxiosInstance } from "axios";
 import Book from "../../models/book.js";
+import Project from "../../models/project.js";
+import { getLibraryAndPageFromBookID } from "../../util/bookutils.js";
 import { z } from "zod";
 import { WebhookValidator } from "../validators/shapeshift.js";
 import { syncSingleBook } from "./book-sync-service.js";
@@ -184,6 +186,41 @@ export default class ShapeshiftService {
   }
 
   /**
+   * Records compilation status on the owning Project, for a work-in-progress
+   * book Commons has no Book row for. Same stale guard as
+   * {@link applyCompileStatus}. `Book.exportInfo` takes over once it syncs.
+   */
+  private async applyProjectCompileStatus({
+    bookID,
+    contentPageCount,
+    timestamp,
+  }: WebhookParams): Promise<void> {
+    const [library, coverID] = getLibraryAndPageFromBookID(bookID);
+    if (!library || !coverID) return;
+
+    await Project.updateOne(
+      {
+        libreLibrary: { $eq: library },
+        libreCoverID: { $eq: coverID },
+        $or: [
+          { "exportInfo.lastCompiled": null },
+          { "exportInfo.lastCompiled": { $lte: timestamp } },
+        ],
+      },
+      {
+        $set: {
+          "exportInfo.isCompiled": true,
+          "exportInfo.lastCompiled": timestamp,
+          "exportInfo.compiledBy": "shapeshift",
+          ...(contentPageCount !== undefined
+            ? { "exportInfo.contentPageCount": contentPageCount }
+            : {}),
+        },
+      }
+    );
+  }
+
+  /**
    * Runs a live library sync for the book, detached from the request.
    *
    * Nothing here can reject into the caller: a library that is slow, down, or
@@ -322,6 +359,7 @@ export default class ShapeshiftService {
       // No match: either the book does not exist, or a newer compilation is already recorded.
       const exists = await Book.exists({ bookID: { $eq: bookID } });
       if (!exists) {
+        await this.applyProjectCompileStatus(params);
         commonsSyncLog.info(`Book ${bookID} is unknown to Commons - queued a live library sync.`);
         return 'accepted';
       }

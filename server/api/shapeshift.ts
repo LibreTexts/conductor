@@ -199,7 +199,7 @@ export async function getBookExports(
     err: false,
     msg: "Retrieved book exports.",
     exports,
-    exportInfo: book?.exportInfo ?? null,
+    exportInfo: book?.exportInfo ?? project.exportInfo ?? null,
   });
 }
 
@@ -218,14 +218,16 @@ export async function getBookCompileJob(
 
   const { bookID } = req.params;
   const book = await Book.findOne({ bookID: { $eq: bookID } }).lean();
-  const jobID = book?.exportInfo?.lastJobID;
+  // An unpublished book has no Book row, so its compile state lives on the Project.
+  const exportInfo = book?.exportInfo ?? project.exportInfo ?? null;
+  const jobID = exportInfo?.lastJobID;
 
   if (!jobID) {
     return res.status(200).json({
       err: false,
       msg: "No compile job on record for this book.",
       job: null,
-      exportInfo: book?.exportInfo ?? null,
+      exportInfo,
     });
   }
 
@@ -236,16 +238,17 @@ export async function getBookCompileJob(
     err: false,
     msg: "Retrieved compile job.",
     job,
-    exportInfo: book?.exportInfo ?? null,
+    exportInfo,
   });
 }
 
 export type SubmitCompileResult =
   | { ok: true; jobId: string }
-  | { ok: false; status: 400 | 409 | 500; errMsg: string };
+  | { ok: false; status: 400 | 500; errMsg: string };
 
 /**
- * Submits a compile for a project's book and records the job on the Book.
+ * Submits a compile for a project's book and records the job on the Book, or
+ * on the Project when the book is unpublished and has no Book row yet.
  *
  * Shared by the compile route and the publishing flow's compile step so both
  * resolve the URL, apply the same refusals, and stamp `exportInfo` identically.
@@ -267,36 +270,29 @@ export async function submitCompileForBook(
     };
   }
 
-  // Refuse before submitting rather than after. The job ID is recorded on the
-  // Book, so a project whose book Commons has not synced yet would get a job
-  // running with nowhere to store its ID, and the drawer would report the book
-  // as never compiled while a compile was in flight.
-  const bookExists = await Book.exists({ bookID: { $eq: bookID } });
-  if (!bookExists) {
-    return {
-      ok: false,
-      status: 409,
-      errMsg:
-        "This book has not been published to the Commons yet, so it cannot be compiled from here.",
-    };
-  }
-
   const service = new ShapeshiftService();
   const jobId = await service.createJob({ url });
   if (!jobId) {
     return { ok: false, status: 500, errMsg: "Error creating job." };
   }
 
-  await Book.updateOne(
+  const jobFields = {
+    "exportInfo.lastJobID": jobId,
+    "exportInfo.lastJobSubmittedAt": new Date(),
+    "exportInfo.lastJobSubmittedBy": actorUUID,
+  };
+  const { matchedCount } = await Book.updateOne(
     { bookID: { $eq: bookID } },
-    {
-      $set: {
-        "exportInfo.lastJobID": jobId,
-        "exportInfo.lastJobSubmittedAt": new Date(),
-        "exportInfo.lastJobSubmittedBy": actorUUID,
-      },
-    }
+    { $set: jobFields }
   );
+  // Work-in-progress books have no Book row until Commons syncs them, so the
+  // job is tracked on the Project instead.
+  if (matchedCount === 0) {
+    await Project.updateOne(
+      { projectID: { $eq: project.projectID } },
+      { $set: jobFields }
+    );
+  }
 
   return { ok: true, jobId };
 }
