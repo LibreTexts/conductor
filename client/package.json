@@ -152,7 +152,7 @@
     "postcss": "8.5.25",
     "sass": "1.99.0",
     "tailwindcss": "4.2.4",
-    "vite": "6.4.4",
+    "vite": "6.4.6",
     "vitest": "4.1.12"
   },
   "overrides": {
