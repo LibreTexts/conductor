@@ -354,6 +354,16 @@ export interface PublishOptions {
    * Generate one under Users → Your Profile → Application Passwords in Pressbooks.
    */
   auth?: { username: string; password: string };
+  /**
+   * Extra headers for every Pressbooks REST request
+   */
+  headers?: Record<string, string>;
+  /**
+   * Public URL of the original book when importing from a pulled-through
+   * clone. Used for attribution (resourceURL, `source@` tags, glossary links)
+   * so the clone's URL never ends up in Conductor or CXOne.
+   */
+  publicURL?: string;
 }
 
 export interface PublishResult {
@@ -423,6 +433,7 @@ export class PressBookScraper {
   private static readonly MAX_PAGING_PAGES = 50;
 
   private pbBookURL: string;
+  private publicURL: string;
   private title?: string;
   private subdomain: string;
   private pbHeaders: Record<string, string>;
@@ -449,6 +460,7 @@ export class PressBookScraper {
 
   constructor(pbBookURL: string, subdomain: string, title?: string) {
     this.pbBookURL = pbBookURL;
+    this.publicURL = pbBookURL;
     this.title = title;
     this.subdomain = subdomain;
     this.pbHeaders = {
@@ -477,6 +489,13 @@ export class PressBookScraper {
         `HTTP ${res.status}-${res.statusText}-${res.body} for ${url}`,
       );
     return res.json();
+  }
+
+  /** Map a URL inside the (possibly cloned) source book onto the public book URL. */
+  private toPublicURL(url?: string): string | undefined {
+    const from = this.pbBookURL.replace(/\/+$/, "");
+    if (!url || !url.startsWith(from)) return url;
+    return this.publicURL.replace(/\/+$/, "") + url.slice(from.length);
   }
 
   private pbApi(bookUrl: string): string {
@@ -770,7 +789,7 @@ export class PressBookScraper {
             .trim(),
           author: await resolveAuthorName(item.author),
           source: "Pressbooks",
-          link: item?.link,
+          link: this.toPublicURL(item?.link),
         });
       }
 
@@ -788,6 +807,8 @@ export class PressBookScraper {
   async publishBook(options: PublishOptions): Promise<PublishResult> {
     const encodePbURL = this.pbBookURL.replace(/\/+$/, "");
     const auth = options.auth;
+    if (options.headers) Object.assign(this.pbHeaders, options.headers);
+    if (options.publicURL) this.publicURL = options.publicURL;
     const result: PublishResult = {
       err: false,
       path: "",
@@ -906,7 +927,7 @@ export class PressBookScraper {
       `[*] bookLicenseTags: ${bookLicenseTags.length ? bookLicenseTags.join(", ") : "(none)"}`,
     );
     // ── 3.3 Resource URL ───────────────────────────────────────────────────────
-    result.resourceURL = this.pbBookURL;
+    result.resourceURL = this.publicURL;
     // ── 3.4 Thumbnail ────────────────────────────────────────────────────────────
     try {
       result.thumbnail = metadata.image;
@@ -2445,7 +2466,7 @@ export class PressBookScraper {
     });
 
     const mergedTags = Array.from(
-      new Set([...filteredExisting, `source@${this.pbBookURL}`, ...extraTags]),
+      new Set([...filteredExisting, `source@${this.publicURL}`, ...extraTags]),
     );
     await CXOneFetch({
       scope: "page",
