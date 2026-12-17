@@ -6,9 +6,37 @@ process.env.ORG_ID = "testorg";
 process.env.LOG_LEVEL = "silent";
 
 // Imported after env is set: the logger reads it at load time.
-const { makeDraftSiblingComparator, planSiblingPlacements } = await import(
-  "./remixer-service.js"
-);
+const { makeDraftSiblingComparator, planSiblingPlacements, getDisplayTitle } =
+  await import("./remixer-service.js");
+
+describe("publish title: Skip Auto Number", () => {
+  const section = (extra: Partial<RemixerSubPageState>) =>
+    ({
+      "@id": "2",
+      "@title": "Intro",
+      title: "Intro",
+      parentID: "1",
+      pathNumber: ["1", "1"],
+      formattedPath: "Section A1",
+      skipAutoNumber: true,
+      ...extra,
+    }) as RemixerSubPageState;
+
+  it("keeps a typed index under a skipped ancestor", () => {
+    const page = section({ formattedPathIndex: "A1" });
+    assert.equal(getDisplayTitle(page, false, false, true, true), "Section A1: Intro");
+  });
+
+  it("drops the number for a blank index under a skipped ancestor", () => {
+    const page = section({ formattedPathIndex: "" });
+    assert.equal(getDisplayTitle(page, false, false, true, true), "Intro");
+  });
+
+  it("drops the number for a non-skipped page under a skipped ancestor", () => {
+    const page = section({ skipAutoNumber: false, formattedPath: "1.1" });
+    assert.equal(getDisplayTitle(page, false, false, true, true), "Intro");
+  });
+});
 
 // The publish job's final ordering pass: for each sibling group it plans
 // "put page X right after page Y" calls (planSiblingPlacements, ordered by

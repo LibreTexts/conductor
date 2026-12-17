@@ -821,7 +821,7 @@ const appendSiblingTitleSuffix = (
   return `${displayTitle} (${index})`;
 };
 
-const getDisplayTitle = (
+export const getDisplayTitle = (
   page: RemixerSubPageState,
   inMatterBranch: boolean,
   inDeletedBranch: boolean,
@@ -852,13 +852,14 @@ const getDisplayTitle = (
   //    client's buildBookPaths folds into formattedPath. A blank index means no
   //    number — checked here directly so a draft saved before the index existed
   //    (whose formattedPath still holds the internal slot) can't leak it.
+  // A page's own skip (and typed index) wins over a skipped ancestor, as on the client.
   if (page.formattedPathOverride !== true) {
-    if (inSkippedBranch) return appendSiblingTitleSuffix(cleanTitle, page);
-    if (
-      page.skipAutoNumber === true &&
-      !(page.formattedPathIndex ?? "").trim()
-    )
+    if (page.skipAutoNumber === true) {
+      if (!(page.formattedPathIndex ?? "").trim())
+        return appendSiblingTitleSuffix(cleanTitle, page);
+    } else if (inSkippedBranch) {
       return appendSiblingTitleSuffix(cleanTitle, page);
+    }
   }
 
   // formattedPath is pre-computed by buildBookPaths (already handles formattedPathOverride)
