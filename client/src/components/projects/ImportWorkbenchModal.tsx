@@ -256,6 +256,10 @@ const ImportWorkbenchModal: React.FC<ImportWorkbenchModalProps> = (props) => {
           <p id="bookInstructions">
             This imports a book from a Pressbook source into this Conductor project.
           </p>
+          <p className="mt-2">
+            Books with a NoDerivatives (ND) license, such as CC BY-ND or CC
+            BY-NC-ND, cannot be imported by Conductor's pull-through service.
+          </p>
 
           <form onSubmit={(e) => e.preventDefault()}>
             <Controller
