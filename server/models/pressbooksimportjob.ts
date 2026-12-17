@@ -10,7 +10,7 @@ export interface PressbooksImportJobInterface extends Document {
   jobID: string;
   projectID: string;
   userID: string;
-  library: number;
+  library: string;
   pbBookURL: string;
   title?: string;
   status: PressbooksImportJobStatus;
@@ -39,7 +39,7 @@ const PressbooksImportJobSchema = new Schema<PressbooksImportJobInterface>(
       index: true,
     },
     library: {
-      type: Number,
+      type: String,
       required: true,
     },
     pbBookURL: {
