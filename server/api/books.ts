@@ -132,6 +132,12 @@ import {
 import { archiveBookInStripe } from "./services/store-book-sync-service.js";
 import { PressBookScraper } from "../util/pressbookutils.js";
 import PressbooksImportJob from "../models/pressbooksimportjob.js";
+import {
+  deletePulledBook,
+  getPullerConfig,
+  needsPullThrough,
+  pullBook,
+} from "../util/importer.js";
 import GlossaryCsvImportJob from "../models/glossarycsvimportjob.js";
 import base62 from "base62-random";
 import Glossary from "../models/glossary.js";
@@ -2948,12 +2954,31 @@ async function runPressbooksImportJob(params: PressbooksImportJobParams) {
       throw new Error(ALREADY_LINKED_MSG);
     }
 
-    const scraper = new PressBookScraper(pbBookURL, library, title);
-    const result = await scraper.publishBook({
-      log: (message: string) => {
-        void appendPressbooksJobMessages(jobID, [message]);
-      },
-    });
+    const log = (message: string) => {
+      void appendPressbooksJobMessages(jobID, [message]);
+    };
+
+    let result;
+    if (needsPullThrough(pbBookURL)) {
+      const { auth, headers } = getPullerConfig();
+      const pulled = await pullBook(pbBookURL, log);
+      try {
+        const scraper = new PressBookScraper(pulled.book_url!, library, title);
+        result = await scraper.publishBook({
+          log,
+          auth,
+          headers,
+          publicURL: pbBookURL,
+        });
+      } finally {
+        await deletePulledBook(pulled.id).catch((err) =>
+          logger.warn({ err, pullerJobID: pulled.id }, "Failed to delete pulled Pressbooks clone"),
+        );
+      }
+    } else {
+      const scraper = new PressBookScraper(pbBookURL, library, title);
+      result = await scraper.publishBook({ log });
+    }
 
     await appendPressbooksJobMessages(jobID, [
       "Updating associated project with new Workbench information...",
