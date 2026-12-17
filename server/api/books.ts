@@ -2959,7 +2959,8 @@ async function runPressbooksImportJob(params: PressbooksImportJobParams) {
     };
 
     let result;
-    if (needsPullThrough(pbBookURL)) {
+    const pullThrough = needsPullThrough(pbBookURL);
+    if (pullThrough) {
       const { auth, headers } = getPullerConfig();
       const pulled = await pullBook(pbBookURL, log);
       try {
@@ -2992,6 +2993,13 @@ async function runPressbooksImportJob(params: PressbooksImportJobParams) {
     // result.sourcePublicationDate && (ctx.doc.sourceOriginalPublicationDate = result.sourcePublicationDate);
     result.thumbnail && (ctx.doc.thumbnail = result.thumbnail);
     result.resourceURL && (ctx.doc.projectURL = result.resourceURL);
+    ctx.doc.systemTags = [
+      ...new Set([
+        ...(ctx.doc.systemTags ?? []),
+        "pb",
+        ...(pullThrough ? ["pb-puller"] : []),
+      ]),
+    ];
     await ctx.doc.save();
 
     await PressbooksImportJob.updateOne(

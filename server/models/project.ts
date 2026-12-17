@@ -131,6 +131,7 @@ export interface ProjectInterfaceRaw {
   adaptURL: string;
   adaptCourseID: string;
   tags: string[];
+  systemTags?: string[];
   notes: string;
   rating: number;
   rdmpReqRemix: boolean;
@@ -355,6 +356,10 @@ const ProjectSchema = new Schema<ProjectInterface>(
      * Project tags as tagIDs.
      */
     tags: [String],
+    /**
+     * Internal metadata tags set by the system (e.g. "pb", "pb-puller"). Never user-writable.
+     */
+    systemTags: [String],
     /**
      * Project notes/description text.
      */
