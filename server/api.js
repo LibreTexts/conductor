@@ -4041,6 +4041,13 @@ router.route('/projects/:projectID/restacker/license/bulk').patch(
   restackerAPI.bulkUpdateRestackerLicense
 );
 
+router.route('/projects/:projectID/restacker/license/plan').patch(
+  authAPI.verifyRequest,
+  authAPI.getUserAttributes,
+  middleware.validateZod(RestackerValidators.ApplyRestackerLicensePlanSchema),
+  restackerAPI.applyRestackerLicensePlan
+);
+
 // Project Content Sources: where the project's book takes its content from,
 // who reuses it, and what changed (provenance graph, read-only).
 router

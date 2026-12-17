@@ -24,6 +24,7 @@ import {
   IconLicense,
   IconRefresh,
   IconTools,
+  IconWand,
 } from "@tabler/icons-react";
 import { createColumnHelper } from "@libretexts/davis-react-table";
 import { useDocumentTitle } from "usehooks-ts";
@@ -50,6 +51,12 @@ import SubpageLicenseModal from "./SubpageLicenseModal";
 import RefreshModeModal, { type RefreshMode } from "./RefreshModeModal";
 import ComplianceDetails from "./ComplianceDetails";
 import FixAllPreviewModal, { type FixAllEntry } from "./FixAllPreviewModal";
+import LicensePlanModal from "./LicensePlanModal";
+import {
+  getRequiredLicenseFix,
+  proposeLicensePlans,
+  type LicensePlan,
+} from "./licenseOptimizer";
 import LicenseBadge, { EmptyLicense } from "./LicenseBadge";
 import LicenseEditor from "./LicenseEditor";
 import LicenseTable, { ROW_HEADER_COLUMN_ID } from "./LicenseTable";
@@ -61,33 +68,6 @@ import {
   truncateString,
 } from "../../util/HelperFunctions";
 import { useModals } from "../../../context/ModalContext";
-
-function getAutoFix(
-  row: RestackerTocEntry,
-): { license: string; version?: string } | null {
-  // Core pages must be publicdomain; if already correct, skip entirely
-  if (PUBLIC_DOMAIN_PAGE_SUFFIXES.some((s) => row.url?.includes(s))) {
-    if (parseLicenseKey(row.pageLicense) !== "publicdomain") {
-      return { license: "publicdomain", version: undefined };
-    }
-    return null;
-  }
-  // Page must match its source exactly
-  const sourceKey = parseLicenseKey(row.sourceLicense);
-  if (sourceKey) {
-    const pageKey = parseLicenseKey(row.pageLicense);
-    const sourceVersion = formatVersionDigits(
-      parseLicenseVersion(row.sourceLicense?.version) ?? row.sourceLicense?.version,
-    );
-    const pageVersion = formatVersionDigits(
-      parseLicenseVersion(row.pageLicense?.version) ?? row.pageLicense?.version,
-    );
-    if (pageKey !== sourceKey || (pageVersion ?? "") !== (sourceVersion ?? "")) {
-      return { license: sourceKey, version: sourceVersion };
-    }
-  }
-  return null;
-}
 
 type FlatRestackerRow = RestackerTocEntry & { depth: number };
 
@@ -499,6 +479,7 @@ const Restacker: React.FC = () => {
   const [editingLicense, setEditingLicense] =
     useState<EditingLicenseCell>(null);
   const [fixAllPreview, setFixAllPreview] = useState<FixAllEntry[] | null>(null);
+  const [licensePlans, setLicensePlans] = useState<LicensePlan[] | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   // Background bulk license job the client is waiting on (see bulkUpdateLicense).
   const [bulkJobID, setBulkJobID] = useState<string | null>(null);
@@ -709,7 +690,41 @@ const Restacker: React.FC = () => {
       },
     });
 
-  const bulkRunning = bulkUpdatePending || bulkJobID !== null;
+  const { mutate: applyLicensePlan, isPending: applyPlanPending } = useMutation({
+    mutationFn: (plan: LicensePlan) =>
+      api.applyRestackerLicensePlan(id!, {
+        book: plan.book.changed ? plan.book.to : undefined,
+        assignments: plan.changes.map((change) => ({
+          pageID: change.id,
+          license: change.to.license,
+          version: change.to.version,
+        })),
+      }),
+    onSuccess: async (data) => {
+      setLicensePlans(null);
+      if (data.jobID) {
+        // Same background job as a bulk change; the status poll reports the result.
+        setBulkJobID(data.jobID);
+        await queryClient.invalidateQueries({
+          queryKey: ["restacker-status", id],
+        });
+        return;
+      }
+      addNotification({
+        type: "error",
+        message: `No licenses changed; skipped ${data.skipped.length} page(s) whose licenses changed since the plan was made. Reload the license data and try again.`,
+      });
+    },
+    onError: (err: unknown) => {
+      queryClient.invalidateQueries({ queryKey: ["restacker", id] });
+      const message =
+        (err as { response?: { data?: { errMsg?: string } } })?.response?.data
+          ?.errMsg || "Failed to apply the license plan.";
+      addNotification({ type: "error", message });
+    },
+  });
+
+  const bulkRunning = bulkUpdatePending || applyPlanPending || bulkJobID !== null;
 
   const bookPageId = tocData?.toc?.id;
   const bookLicense = restackerData?.restacker?.find(
@@ -890,9 +905,10 @@ const Restacker: React.FC = () => {
   const fixableRows = useMemo(
     () =>
       rows
-        .map((r) => ({ row: r, fix: getAutoFix(r) }))
-        .filter((x): x is { row: FlatRestackerRow; fix: NonNullable<ReturnType<typeof getAutoFix>> } =>
-          x.fix !== null,
+        .map((r) => ({ row: r, fix: getRequiredLicenseFix(r) }))
+        .filter(
+          (x): x is { row: FlatRestackerRow; fix: NonNullable<ReturnType<typeof getRequiredLicenseFix>> } =>
+            x.fix !== null,
         ),
     [rows],
   );
@@ -1047,25 +1063,34 @@ const Restacker: React.FC = () => {
                 disabled={fixAllPending || !isCompleted}
                 icon={<IconBolt size={16} />}
                 onClick={() => {
-                  const entries: FixAllEntry[] = fixableRows.map(({ row, fix }) => {
-                    const isStructural = PUBLIC_DOMAIN_PAGE_SUFFIXES.some((s) =>
-                      row.url?.includes(s),
-                    );
-                    return {
-                      pageID: row.id,
-                      title: row.title,
-                      currentLicense: row.pageLicense,
-                      license: fix.license,
-                      version: fix.version,
-                      reason: isStructural
+                  const entries: FixAllEntry[] = fixableRows.map(({ row, fix }) => ({
+                    pageID: row.id,
+                    title: row.title,
+                    currentLicense: row.pageLicense,
+                    license: fix.choice.license,
+                    version: fix.choice.version,
+                    reason:
+                      fix.reason === "structural"
                         ? "Core page must be Public Domain"
                         : "Page license must match source license",
-                    };
-                  });
+                  }));
                   setFixAllPreview(entries);
                 }}
               >
                 {`Fix All Licenses (${fixableRows.length})`}
+              </Button>
+            )}
+            {isCompleted && rows.length > 0 && (
+              <Button
+                variant="secondary"
+                disabled={
+                  bulkRunning || isProcessing || !bookPageId || !restackerData || restackerFetching
+                }
+                loading={applyPlanPending}
+                icon={<IconWand size={16} />}
+                onClick={() => setLicensePlans(proposeLicensePlans(rows, bookLicense))}
+              >
+                Suggest Fixes
               </Button>
             )}
             {isCompleted && (
@@ -1122,6 +1147,14 @@ const Restacker: React.FC = () => {
           );
           setFixAllPreview(null);
         }}
+      />
+
+      <LicensePlanModal
+        open={licensePlans !== null}
+        plans={licensePlans ?? []}
+        loading={applyPlanPending}
+        onCancel={() => setLicensePlans(null)}
+        onApply={(plan) => applyLicensePlan(plan)}
       />
 
       <BulkLicenseModal

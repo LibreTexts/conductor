@@ -1,0 +1,221 @@
+import { describe, expect, it } from "vitest";
+import {
+  getRequiredLicenseFix,
+  proposeLicensePlans,
+  toTocLicense,
+  type LicensePlan,
+  type OptimizerRow,
+} from "./licenseOptimizer";
+import { areLicensesCompatible, getLicenseCompliance } from "./util";
+
+const lic = (label: string, version?: string) => ({
+  label,
+  raw: version ? `licenseversion:${version}` : "",
+  version: version ? `licenseversion:${version}` : undefined,
+});
+
+const page = (id: string, overrides: Partial<OptimizerRow> = {}): OptimizerRow => ({
+  id,
+  title: `Page ${id}`,
+  url: `https://example.libretexts.org/Bookshelves/Book/${id}`,
+  ...overrides,
+});
+
+const planFor = (plans: LicensePlan[], objective: LicensePlan["objectives"][number]) =>
+  plans.find((p) => p.objectives.includes(objective))!;
+
+/** Applies a plan and checks every resolved page with the table's own compliance rules. */
+function expectPlanCompliant(rows: OptimizerRow[], plan: LicensePlan) {
+  const book = toTocLicense(plan.book.to);
+  const unresolved = new Set(plan.unresolvable.map((u) => u.id));
+  for (const row of rows) {
+    if (unresolved.has(row.id)) continue;
+    const change = plan.changes.find((c) => c.id === row.id);
+    const pageLicense = change ? toTocLicense(change.to) : row.pageLicense;
+    const result = getLicenseCompliance(
+      book,
+      pageLicense ?? { label: "", raw: "" },
+      row.sourceLicense ?? { label: "", raw: "" },
+      row.contentLicenses ?? [],
+    );
+    expect(result.incompatiblePairs, `page ${row.id}`).toEqual([]);
+  }
+}
+
+describe("getRequiredLicenseFix", () => {
+  it("pins core pages to Public Domain", () => {
+    const row = page("info", {
+      url: "https://x.libretexts.org/Book/00%3A_Front_Matter/02%3A_InfoPage",
+      pageLicense: lic("ccby", "40"),
+    });
+    expect(getRequiredLicenseFix(row)?.choice).toEqual({ license: "publicdomain" });
+  });
+
+  it("pins a page with a source to that exact source license", () => {
+    const row = page("1", {
+      pageLicense: lic("ccby", "40"),
+      sourceLicense: lic("ccbysa", "30"),
+    });
+    expect(getRequiredLicenseFix(row)?.choice).toEqual({ license: "ccbysa", version: "30" });
+  });
+
+  it("returns nothing when the page already has its pinned license", () => {
+    const row = page("1", {
+      pageLicense: lic("ccbysa", "30"),
+      sourceLicense: lic("ccbysa", "30"),
+    });
+    expect(getRequiredLicenseFix(row)).toBeNull();
+  });
+});
+
+describe("proposeLicensePlans", () => {
+  it("proposes no changes for a compliant book", () => {
+    const rows = [page("1", { pageLicense: lic("ccby", "40") })];
+    const plan = planFor(proposeLicensePlans(rows, lic("ccby", "40")), "fewest-changes");
+    expect(plan.book.changed).toBe(false);
+    expect(plan.changes).toEqual([]);
+    expect(plan.unresolvable).toEqual([]);
+  });
+
+  it("changes the book license when that beats changing every page", () => {
+    const rows = [1, 2, 3, 4, 5].map((n) =>
+      page(String(n), { pageLicense: lic("ccbyncsa", "40") }),
+    );
+    const plans = proposeLicensePlans(rows, lic("ccby", "40"));
+    const fewest = planFor(plans, "fewest-changes");
+    expect(fewest.book.to).toEqual({ license: "ccbyncsa", version: "40" });
+    expect(fewest.book.changed).toBe(true);
+    expect(fewest.changes).toEqual([]);
+    for (const plan of plans) expectPlanCompliant(rows, plan);
+  });
+
+  it("keeps the book license and fixes pages when it is fixed", () => {
+    const rows = [page("1", { pageLicense: lic("ccbyncsa", "40") })];
+    const [plan] = proposeLicensePlans(rows, lic("ccby", "40"), {
+      fixedBook: true,
+      objectives: ["fewest-changes"],
+    });
+    expect(plan.book.changed).toBe(false);
+    expect(plan.changes).toHaveLength(1);
+    expectPlanCompliant(rows, plan);
+  });
+
+  it("makes everything as open as the rules allow for the most-permissive objective", () => {
+    const rows = [
+      page("1", { pageLicense: lic("ccbyncsa", "40") }),
+      page("2", { pageLicense: lic("ccbyncsa", "40"), contentLicenses: [lic("ccbyncsa", "40")] }),
+    ];
+    const plan = planFor(proposeLicensePlans(rows, lic("ccbyncsa", "40")), "most-permissive");
+    // Page 2 embeds BY-NC-SA content, which only a BY-NC-SA page (and book) can include.
+    expect(plan.book.changed).toBe(false);
+    expect(plan.changes.find((c) => c.id === "1")?.to.license).toBe("publicdomain");
+    expect(plan.changes.find((c) => c.id === "2")).toBeUndefined();
+    expectPlanCompliant(rows, plan);
+  });
+
+  it("never moves a page with NC content to a non-NC license", () => {
+    const rows = [
+      page("1", { pageLicense: lic("ccbync", "40"), contentLicenses: [lic("ccbync", "40")] }),
+    ];
+    for (const plan of proposeLicensePlans(rows, lic("ccbync", "40"))) {
+      // BY-NC is the most open license that can include BY-NC content.
+      expect(plan.changes.find((c) => c.id === "1")).toBeUndefined();
+      expectPlanCompliant(rows, plan);
+    }
+  });
+
+  it("keeps source-pinned pages on their source and core pages on Public Domain", () => {
+    const rows = [
+      page("src", { pageLicense: lic("ccby", "40"), sourceLicense: lic("ccbysa", "40") }),
+      page("info", {
+        url: "https://x.libretexts.org/Book/00%3A_Front_Matter/02%3A_InfoPage",
+        pageLicense: lic("ccby", "40"),
+      }),
+    ];
+    for (const plan of proposeLicensePlans(rows, lic("ccbysa", "40"))) {
+      expect(plan.changes.find((c) => c.id === "src")).toMatchObject({
+        to: { license: "ccbysa", version: "40" },
+        reason: "source",
+      });
+      expect(plan.changes.find((c) => c.id === "info")).toMatchObject({
+        to: { license: "publicdomain" },
+        reason: "structural",
+      });
+      expectPlanCompliant(rows, plan);
+    }
+  });
+
+  it("reports a page no license can fix instead of failing the whole plan", () => {
+    const rows = [
+      // Pinned to BY-NC by its source, but it embeds BY-ND content, which nothing can adapt.
+      page("stuck", {
+        pageLicense: lic("ccbync", "40"),
+        sourceLicense: lic("ccbync", "40"),
+        contentLicenses: [lic("ccbynd", "40")],
+      }),
+      page("ok", { pageLicense: lic("ccby", "40") }),
+    ];
+    for (const plan of proposeLicensePlans(rows, lic("ccby", "40"))) {
+      expect(plan.unresolvable.map((u) => u.id)).toEqual(["stuck"]);
+      expect(plan.unresolvable[0].conflicts.length).toBeGreaterThan(0);
+      expectPlanCompliant(rows, plan);
+    }
+  });
+
+  it("never proposes a book license that breaks a page no license can fix", () => {
+    const rows = [
+      // Compliant with today's BY-SA book, but unfixable (BY-ND content) under any other.
+      page("stuck", {
+        pageLicense: lic("ccbysa", "40"),
+        sourceLicense: lic("ccbysa", "40"),
+        contentLicenses: [lic("ccbynd", "40")],
+      }),
+      ...[1, 2, 3, 4, 5].map((n) => page(String(n), { pageLicense: lic("ccbyncsa", "40") })),
+    ];
+    for (const plan of proposeLicensePlans(rows, lic("ccbysa", "40"))) {
+      // Switching the book to BY-NC-SA would be one change instead of five, but it would
+      // put "stuck" in conflict with the book, which the server refuses.
+      expect(
+        areLicensesCompatible(toTocLicense(plan.book.to), lic("ccbysa", "40")),
+      ).not.toBe(false);
+      expect(plan.changes.map((c) => c.id).sort()).toEqual(["1", "2", "3", "4", "5"]);
+      expect(plan.unresolvable.map((u) => u.id)).toEqual(["stuck"]);
+    }
+  });
+
+  it("leaves unlicensed pages alone", () => {
+    const rows = [page("1"), page("2", { pageLicense: lic("ccbync", "40") })];
+    for (const plan of proposeLicensePlans(rows, lic("ccby", "40"))) {
+      expect(plan.changes.find((c) => c.id === "1")).toBeUndefined();
+    }
+  });
+
+  it("gives different plans for different objectives and merges identical ones", () => {
+    const rows = [
+      ...[1, 2, 3, 4, 5].map((n) => page(String(n), { pageLicense: lic("ccbyncsa", "40") })),
+      page("6", { pageLicense: lic("ccbync", "40"), contentLicenses: [lic("ccbync", "40")] }),
+    ];
+    const plans = proposeLicensePlans(rows, lic("ccby", "40"));
+    expect(plans.length).toBeGreaterThan(1);
+    expect(plans.flatMap((p) => p.objectives).sort()).toEqual(
+      ["fewest-changes", "most-permissive", "weighted"].sort(),
+    );
+    const signatures = plans.map((p) =>
+      JSON.stringify([p.book.to, p.changes.map((c) => [c.id, c.to])]),
+    );
+    expect(new Set(signatures).size).toBe(plans.length);
+    for (const plan of plans) expectPlanCompliant(rows, plan);
+  });
+
+  it("stays fast on a large book", () => {
+    const rows = Array.from({ length: 1000 }, (_, i) =>
+      page(String(i), {
+        pageLicense: lic(i % 2 ? "ccbyncsa" : "ccby", "40"),
+        contentLicenses: i % 7 === 0 ? [lic("ccbysa", "30")] : [],
+      }),
+    );
+    const start = performance.now();
+    proposeLicensePlans(rows, lic("ccby", "40"));
+    expect(performance.now() - start).toBeLessThan(3000);
+  });
+});

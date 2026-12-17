@@ -3699,6 +3699,25 @@ class API {
     return res.data;
   }
 
+  /** Applies a "Suggest fixes" plan: page licenses first, then the book license. */
+  async applyRestackerLicensePlan(
+    projectID: string,
+    data: {
+      book?: { license: string; version?: string };
+      assignments: { pageID: string; license: string; version?: string }[];
+    },
+  ) {
+    const res = await axios.patch<
+      {
+        /** Set when pages were queued; poll getRestackerStatus for `bulkJob`. */
+        jobID?: string;
+        queued: number;
+        skipped: { pageID: string; reason: string }[];
+      } & ConductorBaseResponse
+    >(`/projects/${projectID}/restacker/license/plan`, data);
+    return res.data;
+  }
+
   async updateBookReferenceFormat(
     projectID: string,
     data: {
