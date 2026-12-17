@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  areLicensesCompatible,
   expandWithDescendants,
   getBulkLicenseSkip,
   getLicenseCompliance,
@@ -127,5 +128,34 @@ describe("missing license versions", () => {
     expect(
       isLicenseNonCompliant(lic("publicdomain"), lic("publicdomain")),
     ).toBe(false);
+  });
+});
+
+describe("CC compatibility matrix", () => {
+  it("never lets ND content be adapted", () => {
+    for (const adapting of ["ccby", "ccbysa", "ccbync", "ccbynd", "ccbyncsa", "ccbyncnd"]) {
+      expect(areLicensesCompatible(lic(adapting, "40"), lic("ccbynd", "40"))).toBe(false);
+      expect(areLicensesCompatible(lic(adapting, "40"), lic("ccbyncnd", "40"))).toBe(false);
+    }
+  });
+
+  it("only lets NC content into NC works", () => {
+    for (const adapting of ["publicdomain", "ccby", "ccbysa", "ccbynd"]) {
+      expect(areLicensesCompatible(lic(adapting, "40"), lic("ccbync", "40"))).toBe(false);
+    }
+    for (const adapting of ["ccbync", "ccbyncsa", "ccbyncnd"]) {
+      expect(areLicensesCompatible(lic(adapting, "40"), lic("ccbync", "40"))).toBe(true);
+    }
+  });
+
+  it("doesn't let BY material be released as Public Domain", () => {
+    expect(areLicensesCompatible(lic("publicdomain"), lic("ccby", "40"))).toBe(false);
+  });
+
+  it("lets SA content into an SA work and Public Domain into anything", () => {
+    expect(areLicensesCompatible(lic("ccbysa", "40"), lic("ccbysa", "40"))).toBe(true);
+    for (const adapting of ["ccby", "ccbysa", "ccbync", "ccbyncsa"]) {
+      expect(areLicensesCompatible(lic(adapting, "40"), lic("publicdomain"))).toBe(true);
+    }
   });
 });
