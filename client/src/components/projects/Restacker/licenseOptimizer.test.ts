@@ -121,16 +121,39 @@ describe("proposeLicensePlans", () => {
     expectPlanCompliant(rows, plan);
   });
 
-  it("makes everything as open as the rules allow for the most-permissive objective", () => {
+  it("never changes a page that already complies, under any objective", () => {
     const rows = [
       page("1", { pageLicense: lic("ccbyncsa", "40") }),
       page("2", { pageLicense: lic("ccbyncsa", "40"), contentLicenses: [lic("ccbyncsa", "40")] }),
     ];
-    const plan = planFor(proposeLicensePlans(rows, lic("ccbyncsa", "40")), "most-permissive");
-    // Page 2 embeds BY-NC-SA content, which only a BY-NC-SA page (and book) can include.
-    expect(plan.book.changed).toBe(false);
-    expect(plan.changes.find((c) => c.id === "1")?.to.license).toBe("publicdomain");
-    expect(plan.changes.find((c) => c.id === "2")).toBeUndefined();
+    for (const plan of proposeLicensePlans(rows, lic("ccbyncsa", "40"))) {
+      expect(plan.book.changed).toBe(false);
+      expect(plan.changes).toEqual([]);
+    }
+  });
+
+  it("keeps a page that the new book license accepts", () => {
+    // Another page's BY-NC-SA content forces the book from BY-ND to BY-NC-SA (or Mixed).
+    // "main" already fits that book, so no objective moves it to a more open license.
+    const rows = [
+      page("main", { pageLicense: lic("ccbyncsa", "40") }),
+      page("2", { pageLicense: lic("ccbyncsa", "40"), contentLicenses: [lic("ccbyncsa", "40")] }),
+    ];
+    const plans = proposeLicensePlans(rows, lic("ccbynd", "40"));
+    for (const plan of plans) {
+      expect(plan.book.changed).toBe(true);
+      expect(plan.changes).toEqual([]);
+      expectPlanCompliant(rows, plan);
+    }
+  });
+
+  it("uses the most open license for a page that has to change", () => {
+    const rows = [page("1", { pageLicense: lic("ccbysa", "40") })];
+    const plan = planFor(
+      proposeLicensePlans(rows, lic("ccby", "40"), { fixedBook: true }),
+      "most-permissive",
+    );
+    expect(plan.changes.map((c) => c.to.license)).toEqual(["publicdomain"]);
     expectPlanCompliant(rows, plan);
   });
 

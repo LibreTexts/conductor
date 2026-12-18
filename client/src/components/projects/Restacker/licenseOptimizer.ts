@@ -58,13 +58,13 @@ export const LICENSE_OBJECTIVES: {
     id: "most-permissive",
     label: "Most permissive",
     description:
-      "Resolves conflicts and makes the book as open as possible (Public Domain, then CC BY, …), even if more pages change.",
+      "Resolves conflicts with the most open licenses it can (Public Domain, then CC BY, …) for the book and for each page that has to change. Pages that already comply are never changed.",
   },
   {
     id: "weighted",
     label: "Balanced",
     description:
-      "Weighs each change against how restrictive the result is, so a page is changed only when that makes the book meaningfully more open.",
+      "Weighs the number of changes against how open the new licenses are. Pages that already comply are never changed.",
   },
 ];
 
@@ -386,6 +386,8 @@ export function proposeLicensePlans(
     allowed: p.allowed.map(indexOf),
     tallies: p.allowed.map((choice) => pageTally(p, choice)),
     unresolvedTally: pageTally(p, null),
+    /** Position of the page's current license among its allowed ones, or -1. */
+    keep: p.allowed.findIndex((choice) => isSameLicenseChoice(choice, p.current)),
   }));
   const rankFor = (objective: LicenseObjective) =>
     pages.map((page) =>
@@ -420,9 +422,15 @@ export function proposeLicensePlans(
       if (!contentFits && bookIndex !== currentBookIndex && bookAcceptsContent(currentBookIndex, i)) {
         return null;
       }
-      const k = contentFits
-        ? ranked[i].find((candidate) => fitsBook(bookIndex, page.allowed[candidate]))
-        : undefined;
+      // A page that already complies under this book keeps its license under every objective:
+      // the objectives only choose the book and the licenses of pages that have to change.
+      const keepsLicense =
+        contentFits && page.keep !== -1 && fitsBook(bookIndex, page.allowed[page.keep]);
+      const k = keepsLicense
+        ? page.keep
+        : contentFits
+          ? ranked[i].find((candidate) => fitsBook(bookIndex, page.allowed[candidate]))
+          : undefined;
       if (k === undefined) {
         if (
           bookIndex !== currentBookIndex &&
