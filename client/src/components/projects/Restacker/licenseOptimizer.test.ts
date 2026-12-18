@@ -59,6 +59,26 @@ describe("getRequiredLicenseFix", () => {
     expect(getRequiredLicenseFix(row)?.choice).toEqual({ license: "ccbysa", version: "30" });
   });
 
+  it("ignores a stray version on a source license that has no versions", () => {
+    const row = page("1", {
+      pageLicense: lic("publicdomain"),
+      sourceLicense: lic("publicdomain", "40"),
+    });
+    expect(getRequiredLicenseFix(row)).toBeNull();
+    expect(
+      getLicenseCompliance(
+        { label: "", raw: "" },
+        row.pageLicense!,
+        row.sourceLicense!,
+        [],
+      ).incompatiblePairs,
+    ).toEqual([]);
+    for (const plan of proposeLicensePlans([row], lic("publicdomain"))) {
+      expect(plan.changes).toEqual([]);
+      expect(plan.unresolvable).toEqual([]);
+    }
+  });
+
   it("returns nothing when the page already has its pinned license", () => {
     const row = page("1", {
       pageLicense: lic("ccbysa", "30"),
@@ -178,9 +198,47 @@ describe("proposeLicensePlans", () => {
       expect(
         areLicensesCompatible(toTocLicense(plan.book.to), lic("ccbysa", "40")),
       ).not.toBe(false);
-      expect(plan.changes.map((c) => c.id).sort()).toEqual(["1", "2", "3", "4", "5"]);
+      // A Mixed book accepts every page as it is; any other book needs the five changes.
+      expect(plan.changes.map((c) => c.id).sort()).toEqual(
+        plan.book.to.license === "mixed" ? [] : ["1", "2", "3", "4", "5"],
+      );
       expect(plan.unresolvable.map((u) => u.id)).toEqual(["stuck"]);
     }
+  });
+
+  it("proposes a Mixed book when pages hold Mixed or ARR material", () => {
+    const rows = [
+      page("1", { pageLicense: lic("mixed") }),
+      page("2", { pageLicense: lic("arr") }),
+      page("3", { pageLicense: lic("ccby", "40") }),
+    ];
+    const plans = proposeLicensePlans(rows, lic("ccby", "40"));
+    const fewest = planFor(plans, "fewest-changes");
+    expect(fewest.book).toMatchObject({ to: { license: "mixed" }, changed: true });
+    expect(fewest.changes).toEqual([]);
+    expect(fewest.unresolvable).toEqual([]);
+    for (const plan of plans) expectPlanCompliant(rows, plan);
+  });
+
+  it("never proposes Mixed for a page", () => {
+    const rows = [
+      page("1", { pageLicense: lic("ccby", "40"), contentLicenses: [lic("mixed")] }),
+      page("2", { pageLicense: lic("ccbync", "40") }),
+    ];
+    for (const fixedBook of [false, true]) {
+      for (const plan of proposeLicensePlans(rows, lic("ccby", "40"), { fixedBook })) {
+        expect(plan.changes.every((c) => c.to.license !== "mixed")).toBe(true);
+      }
+    }
+  });
+
+  it("sends a page with ARR content under a CC book to manual review", () => {
+    const rows = [
+      page("1", { pageLicense: lic("ccby", "40"), contentLicenses: [lic("arr")] }),
+    ];
+    const [plan] = proposeLicensePlans(rows, lic("ccby", "40"), { fixedBook: true });
+    expect(plan.unresolvable.map((u) => u.id)).toEqual(["1"]);
+    expect(plan.changes).toEqual([]);
   });
 
   it("leaves unlicensed pages alone", () => {

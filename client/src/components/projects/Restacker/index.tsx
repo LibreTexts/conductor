@@ -39,8 +39,6 @@ import {
   getLicenseCompliance,
   getProposedLicenseCompliance,
   parseLicenseKey,
-  parseLicenseVersion,
-  formatVersionDigits,
   PUBLIC_DOMAIN_PAGE_SUFFIXES,
   expandWithDescendants,
   getBulkLicenseSkip,
@@ -54,7 +52,9 @@ import FixAllPreviewModal, { type FixAllEntry } from "./FixAllPreviewModal";
 import LicensePlanModal from "./LicensePlanModal";
 import {
   getRequiredLicenseFix,
+  isSameLicenseChoice,
   proposeLicensePlans,
+  toLicenseChoice,
   type LicensePlan,
 } from "./licenseOptimizer";
 import LicenseBadge, { EmptyLicense } from "./LicenseBadge";
@@ -316,14 +316,12 @@ function createColumns(
         const hasSource = !!parseLicenseKey(row.original.sourceLicense);
         const isLocked = isStructural || hasSource;
 
-        const pageLicenseKey = parseLicenseKey(getValue());
-        const sourceLicenseKey = parseLicenseKey(row.original.sourceLicense);
-        const pageLicenseVersion = parseLicenseVersion(getValue()?.version);
-        const sourceLicenseVersion = parseLicenseVersion(row.original.sourceLicense?.version);
         const pageSourceMismatch =
           hasSource &&
-          (pageLicenseKey !== sourceLicenseKey ||
-            pageLicenseVersion !== sourceLicenseVersion);
+          !isSameLicenseChoice(
+            toLicenseChoice(getValue()),
+            toLicenseChoice(row.original.sourceLicense),
+          );
 
         return wrap(
           row.original,
@@ -338,18 +336,14 @@ function createColumns(
                     loading={updatingPageId === row.original.id}
                     disabled={updatingPageId === row.original.id}
                     onClick={() => {
-                      const source = row.original.sourceLicense;
-                      const license = parseLicenseKey(source);
-                      if (!license) return;
-                      const version = formatVersionDigits(
-                        parseLicenseVersion(source?.version) ?? source?.version,
-                      );
+                      const source = toLicenseChoice(row.original.sourceLicense);
+                      if (!source.license) return;
                       onLicenseSubmit?.(
                         row.original.id,
                         "page",
                         row.original,
-                        license,
-                        version,
+                        source.license,
+                        source.version,
                       );
                     }}
                   />
@@ -483,6 +477,8 @@ const Restacker: React.FC = () => {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   // Background bulk license job the client is waiting on (see bulkUpdateLicense).
   const [bulkJobID, setBulkJobID] = useState<string | null>(null);
+  // True when the running job also writes the book license (a "Suggest Fixes" plan).
+  const [bulkJobIncludesBook, setBulkJobIncludesBook] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
 
   const handleShowDetails = (row: FlatRestackerRow, trigger: HTMLElement) => {
@@ -563,17 +559,18 @@ const Restacker: React.FC = () => {
     if (!finishedBulkJob) return;
     setBulkJobID(null);
     queryClient.invalidateQueries({ queryKey: ["restacker", id] });
+    const noun = bulkJobIncludesBook ? "license(s)" : "page license(s)";
     if (finishedBulkJob.status === "failed") {
       addNotification({
         type: "error",
-        message: `License update stopped after ${finishedBulkJob.processed} of ${finishedBulkJob.total} page(s). Reload the license data to see which pages changed.`,
+        message: `License update stopped after ${finishedBulkJob.processed} of ${finishedBulkJob.total} ${noun}. Reload the license data to see which pages changed.`,
       });
       return;
     }
     const { updated, skipped, failed } = finishedBulkJob;
     addNotification({
       type: failed > 0 ? "error" : "success",
-      message: `Updated ${updated} page license(s)${
+      message: `Updated ${updated} ${noun}${
         skipped > 0 ? `, skipped ${skipped} incompatible or unchanged page(s)` : ""
       }${failed > 0 ? `, ${failed} failed` : ""}.`,
     });
@@ -616,11 +613,20 @@ const Restacker: React.FC = () => {
   } = useMutation({
     mutationFn: (data: {
       pageID: string;
+      field: "book" | "page";
       license: string;
       version?: string;
       force?: boolean;
     }) => api.updateRestackerLicense(id!, data),
     onSuccess: (data, variables) => {
+      setEditingLicense(null);
+      // Changing the main page's own license can also keep its old one as the book license
+      // (when the book had none of its own yet), so reload that page's data from the server.
+      if (variables.field === "page" && variables.pageID === bookPageId) {
+        queryClient.invalidateQueries({ queryKey: ["restacker", id] });
+        return;
+      }
+      const licenseField = variables.field === "book" ? "bookLicense" : "license";
       queryClient.setQueryData(
         ["restacker", id],
         (current: { restacker?: RestackerEntry[] } | undefined) => {
@@ -629,13 +635,12 @@ const Restacker: React.FC = () => {
             ...current,
             restacker: current.restacker.map((entry) =>
               entry.id === variables.pageID
-                ? { ...entry, license: data.license }
+                ? { ...entry, [licenseField]: data.license }
                 : entry,
             ),
           };
         },
       );
-      setEditingLicense(null);
     },
     onError: (err: unknown) => {
       const message =
@@ -649,7 +654,7 @@ const Restacker: React.FC = () => {
   const { mutate: fixAll, isPending: fixAllPending } = useMutation({
     mutationFn: async (fixes: { pageID: string; license: string; version?: string }[]) => {
       for (const fix of fixes) {
-        await api.updateRestackerLicense(id!, { ...fix, force: true });
+        await api.updateRestackerLicense(id!, { ...fix, field: "page", force: true });
       }
       return fixes.length;
     },
@@ -670,6 +675,7 @@ const Restacker: React.FC = () => {
       onSuccess: async (data) => {
         if (data.jobID) {
           // Pages update in the background; the status poll reports the result.
+          setBulkJobIncludesBook(false);
           setBulkJobID(data.jobID);
           await queryClient.invalidateQueries({
             queryKey: ["restacker-status", id],
@@ -700,20 +706,29 @@ const Restacker: React.FC = () => {
           version: change.to.version,
         })),
       }),
-    onSuccess: async (data) => {
+    onSuccess: async (data, plan) => {
       setLicensePlans(null);
       if (data.jobID) {
         // Same background job as a bulk change; the status poll reports the result.
+        setBulkJobIncludesBook(plan.book.changed);
         setBulkJobID(data.jobID);
         await queryClient.invalidateQueries({
           queryKey: ["restacker-status", id],
         });
         return;
       }
-      addNotification({
-        type: "error",
-        message: `No licenses changed; skipped ${data.skipped.length} page(s) whose licenses changed since the plan was made. Reload the license data and try again.`,
-      });
+      const stale = data.skipped.filter((s) => s.reason !== "unchanged").length;
+      addNotification(
+        stale === 0
+          ? {
+              type: "success",
+              message: "No licenses changed: every page in the plan already has its proposed license.",
+            }
+          : {
+              type: "error",
+              message: `No licenses changed; skipped ${stale} page(s) whose licenses changed since the plan was made. Reload the license data and try again.`,
+            },
+      );
     },
     onError: (err: unknown) => {
       queryClient.invalidateQueries({ queryKey: ["restacker", id] });
@@ -727,11 +742,16 @@ const Restacker: React.FC = () => {
   const bulkRunning = bulkUpdatePending || applyPlanPending || bulkJobID !== null;
 
   const bookPageId = tocData?.toc?.id;
-  const bookLicense = restackerData?.restacker?.find(
-    (r) => r.id === bookPageId,
-  )?.license;
+  // The book's main page keeps the book license (`booklicense:`) apart from its own license.
+  // A book that has no book license yet falls back to the main page's own license.
+  const bookMainPage = restackerData?.restacker?.find((r) => r.id === bookPageId);
+  const bookLicenseInherited = !bookMainPage?.bookLicense?.label;
+  const bookLicense = bookLicenseInherited ? bookMainPage?.license : bookMainPage?.bookLicense;
 
-  const tocChildren = tocData?.toc?.children ?? [];
+  // The main page is listed first, so its own license is checked and edited like any page's.
+  const tocChildren = tocData?.toc
+    ? [{ ...tocData.toc, children: [] }, ...(tocData.toc.children ?? [])]
+    : [];
   const rows = flattenToc(
     isCompleted && restackerData?.restacker?.length
       ? mergeLicenseData(
@@ -754,7 +774,7 @@ const Restacker: React.FC = () => {
     force?: boolean,
   ) => {
     const applyToPage = () =>
-      handleLicenseChange({ pageID, license, version, force });
+      handleLicenseChange({ pageID, field, license, version, force });
 
     const subpageIds =
       field === "page" && license && !parseLicenseKey(row.sourceLicense)
@@ -1004,6 +1024,9 @@ const Restacker: React.FC = () => {
                 return (
                   <Text size="sm">
                     Book License: <LicenseBadge license={bookLicense} />
+                    {bookLicenseInherited && (
+                      <> (taken from the main page's own license until a book license is set)</>
+                    )}
                   </Text>
                 );
               })()}

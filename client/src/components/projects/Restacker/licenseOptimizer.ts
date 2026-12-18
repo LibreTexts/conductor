@@ -64,7 +64,10 @@ export const LICENSE_OBJECTIVES: {
   },
 ];
 
-/** Licenses the planner may propose. Others (GNU, CK-12, …) are only ever kept, never introduced. */
+/**
+ * Licenses the planner may propose for a page. Others (ARR, GNU, CK-12, …) are only ever
+ * kept, never introduced. The book may also be proposed Mixed (see BOOK_ONLY_CHOICES).
+ */
 export const PROPOSABLE_LICENSE_KEYS = [
   "publicdomain",
   "ccby",
@@ -86,6 +89,12 @@ export const LICENSE_RESTRICTIVENESS: Record<string, number> = {
   ccbyncnd: 6,
 };
 const UNRANKED_RESTRICTIVENESS = 9;
+
+/**
+ * Licenses only the book may be proposed. A Mixed (collection) book accepts every known
+ * page license, so it is offered as a whole-book fix but never put on a page.
+ */
+export const BOOK_ONLY_CHOICES: LicenseChoice[] = [{ license: "mixed" }];
 
 /** Weights for the "weighted" objective (cost = change·changes + bookChange·book + restrict·Σrank). */
 export const DEFAULT_PLAN_WEIGHTS = { change: 3, bookChange: 5, restrict: 1 };
@@ -178,13 +187,10 @@ export function getPinnedLicense(
   if (isStructuralPage(row.url)) {
     return { choice: { license: "publicdomain" }, reason: "structural" };
   }
-  const sourceKey = parseLicenseKey(row.sourceLicense);
-  if (sourceKey) {
-    return {
-      choice: { license: sourceKey, version: versionDigits(row.sourceLicense) },
-      reason: "source",
-    };
-  }
+  // Normalized like the page's own license, so a stray version on a license that isn't
+  // issued in versions (e.g. Public Domain) can't make the pin unreachable.
+  const source = toLicenseChoice(row.sourceLicense);
+  if (source.license) return { choice: source, reason: "source" };
   return null;
 }
 
@@ -312,16 +318,32 @@ export function proposeLicensePlans(
     : uniqueChoices([
         ...(isLicenseVersionMissing(bookLicense) ? [] : [currentBook]),
         ...PROPOSABLE_CHOICES,
+        ...BOOK_ONLY_CHOICES,
       ]);
 
-  const compatCache = new Map<string, boolean>();
-  const fitsBook = (book: LicenseChoice, page: LicenseChoice) => {
-    const id = `${choiceId(book)}|${choiceId(page)}`;
-    let fits = compatCache.get(id);
+  // Choices are numbered so compatibility lookups are array reads, not string keys.
+  const choices: LicenseChoice[] = [];
+  const choiceIndex = new Map<string, number>();
+  const indexOf = (choice: LicenseChoice) => {
+    const id = choiceId(choice);
+    let index = choiceIndex.get(id);
+    if (index === undefined) {
+      index = choices.length;
+      choices.push(choice);
+      choiceIndex.set(id, index);
+    }
+    return index;
+  };
+  const fitsCache: (boolean | undefined)[][] = [];
+  const fitsBook = (book: number, page: number) => {
+    const row = (fitsCache[book] ??= []);
+    let fits = row[page];
     if (fits === undefined) {
       // Only a definite incompatibility blocks; unknown licenses don't (as in the table).
-      fits = areLicensesCompatible(toTocLicense(book), toTocLicense(page)) !== false;
-      compatCache.set(id, fits);
+      fits =
+        areLicensesCompatible(toTocLicense(choices[book]), toTocLicense(choices[page])) !==
+        false;
+      row[page] = fits;
     }
     return fits;
   };
@@ -337,41 +359,60 @@ export function proposeLicensePlans(
     };
   };
 
-  const keepsBook = isSameLicenseChoice;
+  // A page's cost doesn't depend on the book; only whether a license fits the book does.
+  // So each page's allowed licenses are ranked once per objective, and for each book the
+  // first one that fits is the page's best pick.
+  const pages = prepared.map((p) => ({
+    p,
+    current: indexOf(p.current),
+    allowed: p.allowed.map(indexOf),
+    tallies: p.allowed.map((choice) => pageTally(p, choice)),
+    unresolvedTally: pageTally(p, null),
+  }));
+  const rankFor = (objective: LicenseObjective) =>
+    pages.map((page) =>
+      // Array.prototype.sort is stable, so ties keep the current license first.
+      page.allowed
+        .map((_, k) => k)
+        .sort((a, b) => {
+          const ca = costOf(objective, page.tallies[a], weights);
+          const cb = costOf(objective, page.tallies[b], weights);
+          return isLess(ca, cb) ? -1 : isLess(cb, ca) ? 1 : 0;
+        }),
+    );
+
+  const currentBookIndex = indexOf(currentBook);
   /**
    * Null when this book would put a page that is fine under the current book into a
    * conflict no license fixes. The server refuses such a plan, so it isn't offered.
    */
-  const solve = (objective: LicenseObjective, book: LicenseChoice): Solution | null => {
+  const solve = (ranked: number[][], book: LicenseChoice): Solution | null => {
+    const bookIndex = indexOf(book);
     let tally: Tally = {
       unresolved: 0,
       changes: 0,
-      bookChanged: isSameLicenseChoice(book, currentBook) ? 0 : 1,
+      bookChanged: bookIndex === currentBookIndex ? 0 : 1,
       rank: restrictiveness(book),
       version: versionScore(book),
     };
     const picks: (LicenseChoice | null)[] = [];
-    for (const p of prepared) {
-      let best: LicenseChoice | null = null;
-      let bestCost: number[] | null = null;
-      for (const choice of p.allowed) {
-        if (!fitsBook(book, choice)) continue;
-        const cost = costOf(objective, pageTally(p, choice), weights);
-        if (!bestCost || isLess(cost, bestCost)) {
-          best = choice;
-          bestCost = cost;
+    for (let i = 0; i < pages.length; i += 1) {
+      const page = pages[i];
+      const k = ranked[i].find((candidate) => fitsBook(bookIndex, page.allowed[candidate]));
+      if (k === undefined) {
+        if (
+          bookIndex !== currentBookIndex &&
+          fitsBook(currentBookIndex, page.current) &&
+          !fitsBook(bookIndex, page.current)
+        ) {
+          return null;
         }
+        tally = addTally(tally, page.unresolvedTally);
+        picks.push(null);
+      } else {
+        tally = addTally(tally, page.tallies[k]);
+        picks.push(page.p.allowed[k]);
       }
-      if (
-        !best &&
-        !keepsBook(book, currentBook) &&
-        fitsBook(currentBook, p.current) &&
-        !fitsBook(book, p.current)
-      ) {
-        return null;
-      }
-      tally = addTally(tally, pageTally(p, best));
-      picks.push(best);
     }
     return { book, picks, tally };
   };
@@ -379,9 +420,10 @@ export function proposeLicensePlans(
   const plans: LicensePlan[] = [];
   const bySignature = new Map<string, LicensePlan>();
   for (const objective of objectives) {
+    const ranked = rankFor(objective);
     let best: Solution | null = null;
     for (const book of bookDomain) {
-      const candidate = solve(objective, book);
+      const candidate = solve(ranked, book);
       if (!candidate) continue;
       if (
         !best ||

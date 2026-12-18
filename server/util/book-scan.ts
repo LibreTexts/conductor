@@ -57,13 +57,72 @@ export function licenseFromTags(tags: string[]): License | undefined {
   return { label: license, raw: version, version };
 }
 
+/**
+ * Which license a set of tags describes: a page's own (`license:`, `licenseversion:`) or the
+ * whole book's, kept on the book's main page (`booklicense:`, `booklicenseversion:`) the way the
+ * Attribution Manager keeps book credits (`bookauthor@`) apart from that page's own credits.
+ */
+export type LicenseTarget = "page" | "book";
+
+const LICENSE_TAG_PREFIX: Record<LicenseTarget, string> = { page: "license", book: "booklicense" };
+
+/** True for a `license:`/`licenseversion:` tag of `target` (book tags never match "page"). */
+export function isLicenseTag(tag: string, target: LicenseTarget): boolean {
+  const prefix = LICENSE_TAG_PREFIX[target];
+  return tag.startsWith(`${prefix}:`) || tag.startsWith(`${prefix}version:`);
+}
+
+/** Retags page-license tags as `target` license tags: "license:ccby" → "booklicense:ccby". */
+export function toLicenseTarget(tags: string[], target: LicenseTarget): string[] {
+  return tags.map((tag) =>
+    tag.replace(/^license(version)?:/, (_, version) => `${LICENSE_TAG_PREFIX[target]}${version ?? ""}:`),
+  );
+}
+
+/**
+ * The book license from the book main page's `booklicense:` tags, stored in the same form as a
+ * page license ("license:ccby", "licenseversion:40") so every compatibility check reads it alike.
+ */
+export function bookLicenseFromTags(tags: string[]): License | undefined {
+  return licenseFromTags(
+    tags.filter((t) => isLicenseTag(t, "book")).map((t) => t.replace(/^book/, "")),
+  );
+}
+
+/**
+ * The tags to write when `licenseTags` replace a page's `target` license. Writing the main page's
+ * own license while the book has no `booklicense:` tag yet would change the book license too, since
+ * it falls back to that page's license; so the current one is first kept as the book license.
+ * Returns that kept license as `pinnedBookLicense`, for the caller to store.
+ */
+export function replaceLicenseTags(
+  currentTags: string[],
+  licenseTags: string[],
+  target: LicenseTarget,
+  isBookMainPage: boolean,
+): { tags: string[]; pinnedBookLicense?: License } {
+  const kept = currentTags.filter((t) => !isLicenseTag(t, target));
+  const pinnedBookLicense =
+    target === "page" && isBookMainPage && !currentTags.some((t) => isLicenseTag(t, "book"))
+      ? licenseFromTags(currentTags)
+      : undefined;
+  const pinTags = pinnedBookLicense
+    ? toLicenseTarget(currentTags.filter((t) => isLicenseTag(t, "page")), "book")
+    : [];
+  return { tags: [...kept, ...pinTags, ...licenseTags], pinnedBookLicense };
+}
+
 /** The Restacker's stored fields for one page. Content fields only when the body was scanned. */
 export function restackerFieldsFromScan(scan: PageScan): {
   license?: License;
+  /** Only the book's main page carries one. */
+  bookLicense?: License;
   content?: { contentLicense?: License[]; sourceLicense?: License; quotation: number };
 } {
   const license = licenseFromTags(scan.tags);
-  if (!scan.content) return { license };
+  const bookLicense = bookLicenseFromTags(scan.tags);
+  const book = bookLicense ? { bookLicense } : {};
+  if (!scan.content) return { license, ...book };
 
   const unique = new Map<string, License>();
   for (const ref of scan.content.refs) {
@@ -72,6 +131,7 @@ export function restackerFieldsFromScan(scan: PageScan): {
   }
   return {
     license,
+    ...book,
     content: {
       contentLicense: unique.size > 0 ? Array.from(unique.values()) : undefined,
       sourceLicense:
@@ -509,6 +569,7 @@ export async function runBookScan(
         if (r && rPending) {
           const fields = restackerFieldsFromScan(scan);
           r.license = fields.license;
+          r.bookLicense = fields.bookLicense;
           if (fields.content) {
             r.contentLicense = fields.content.contentLicense;
             r.sourceLicense = fields.content.sourceLicense;

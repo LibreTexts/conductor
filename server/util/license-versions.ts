@@ -10,6 +10,21 @@ import licenseVersions from "../../shared/license-versions.json";
  * predates the table and is missing newer entries such as `mixed`.
  */
 
+/**
+ * Retired license identifiers mapped to their current value, as in the client's
+ * LicenseOptions.js. Library page tags and stored data can still use the old names.
+ */
+const LEGACY_LICENSE_ALIASES: Record<string, string> = {
+  multiple: "mixed",
+  // Generic "GNU" was retired; the Pressbooks importer used it for GPL books.
+  gnu: "gnugpl",
+};
+
+/** Maps a retired license identifier to its current value; others pass through. */
+export function normalizeLicenseKey(license: string): string {
+  return LEGACY_LICENSE_ALIASES[license] ?? license;
+}
+
 /** Every license identifier the picker offers, in table order. */
 export const LICENSE_KEYS: string[] = licenseVersions.map(
   (entry) => entry.license,

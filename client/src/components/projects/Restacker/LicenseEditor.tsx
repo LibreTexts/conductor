@@ -43,7 +43,7 @@ const LicenseEditor: React.FC<LicenseEditorProps> = ({
   onSubmit,
 }) => {
   const licenseKey = normalizeLicenseKey(parseLicenseKey(license) ?? "");
-  // Drop a stored version the license doesn't have (e.g. GNU DSL tagged 4.0).
+  // Drop a stored version the license doesn't have (e.g. GNU FDL tagged 4.0).
   const versionDigits = getValidLicenseVersion(
     licenseKey,
     formatVersionDigits(

@@ -3664,6 +3664,8 @@ class API {
     projectID: string,
     data: {
       pageID: string;
+      /** "book" sets the book license on the book's main page; "page" sets a page's own. */
+      field: "book" | "page";
       license: string;
       version?: string;
       force?: boolean;

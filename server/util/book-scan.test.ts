@@ -5,6 +5,9 @@ import {
   authorshipFieldsFromScan,
   isMissingPageError,
   licenseFromTags,
+  bookLicenseFromTags,
+  isLicenseTag,
+  replaceLicenseTags,
   restackerFieldsFromScan,
   type PageScan,
 } from "./book-scan.js";
@@ -74,6 +77,74 @@ describe("licenseFromTags", () => {
       version: "",
     });
     assert.equal(licenseFromTags(["author@x"]), undefined);
+  });
+});
+
+describe("book license tags", () => {
+  const coverTags = ["license:ccby", "licenseversion:40", "author@jane"];
+
+  it("reads the book license in the stored page-license shape", () => {
+    assert.deepEqual(
+      bookLicenseFromTags([...coverTags, "booklicense:ccbysa", "booklicenseversion:30"]),
+      { label: "license:ccbysa", raw: "licenseversion:30", version: "licenseversion:30" },
+    );
+    assert.equal(bookLicenseFromTags(coverTags), undefined);
+  });
+
+  it("keeps page and book license tags apart", () => {
+    assert.equal(isLicenseTag("license:ccby", "page"), true);
+    assert.equal(isLicenseTag("licenseversion:40", "page"), true);
+    assert.equal(isLicenseTag("booklicense:ccby", "page"), false);
+    assert.equal(isLicenseTag("booklicenseversion:40", "book"), true);
+    assert.equal(isLicenseTag("license:ccby", "book"), false);
+  });
+
+  it("replaces only the book license on the main page", () => {
+    const { tags, pinnedBookLicense } = replaceLicenseTags(
+      [...coverTags, "booklicense:ccby", "booklicenseversion:40"],
+      ["booklicense:ccbync", "booklicenseversion:40"],
+      "book",
+      true,
+    );
+    assert.deepEqual(tags, [...coverTags, "booklicense:ccbync", "booklicenseversion:40"]);
+    assert.equal(pinnedBookLicense, undefined);
+  });
+
+  it("keeps the inherited book license when the main page's own license changes", () => {
+    const { tags, pinnedBookLicense } = replaceLicenseTags(
+      coverTags,
+      ["license:publicdomain"],
+      "page",
+      true,
+    );
+    assert.deepEqual(tags, [
+      "author@jane",
+      "booklicense:ccby",
+      "booklicenseversion:40",
+      "license:publicdomain",
+    ]);
+    assert.deepEqual(pinnedBookLicense, {
+      label: "license:ccby",
+      raw: "licenseversion:40",
+      version: "licenseversion:40",
+    });
+  });
+
+  it("pins nothing on other pages or once a book license exists", () => {
+    assert.equal(replaceLicenseTags(coverTags, ["license:ccby"], "page", false).pinnedBookLicense, undefined);
+    assert.equal(
+      replaceLicenseTags([...coverTags, "booklicense:ccby"], ["license:ccby"], "page", true)
+        .pinnedBookLicense,
+      undefined,
+    );
+  });
+
+  it("reads the book license during a scan", () => {
+    assert.deepEqual(
+      restackerFieldsFromScan({ tags: [...coverTags, "booklicense:ccbysa", "booklicenseversion:40"] })
+        .bookLicense,
+      { label: "license:ccbysa", raw: "licenseversion:40", version: "licenseversion:40" },
+    );
   });
 });
 

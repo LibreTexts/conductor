@@ -154,19 +154,6 @@
     ]
   },
   {
-    "license": "gnu",
-    "versions": []
-  },
-  {
-    "license": "gnudsl",
-    "versions": [
-      {
-        "key": "10",
-        "label": "1.0"
-      }
-    ]
-  },
-  {
     "license": "gnufdl",
     "versions": [
       {
