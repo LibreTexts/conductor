@@ -109,6 +109,8 @@ function findLicenseConflicts(params: {
   contentLicenses?: RestackerLicenseLike[];
   /** Required for book-wide checks: other pages' current page licenses. */
   allPages?: { title: string; pageLicense?: RestackerLicenseLike }[];
+  /** For book-wide checks: the book's main page, whose content is the book's own. */
+  bookMainPage?: { title: string; contentLicenses?: RestackerLicenseLike[] };
 }): LicenseConflict[] {
   const {
     field,
@@ -117,6 +119,7 @@ function findLicenseConflicts(params: {
     sourceLicense,
     contentLicenses,
     allPages,
+    bookMainPage,
   } = params;
   const conflicts: LicenseConflict[] = [];
 
@@ -136,6 +139,12 @@ function findLicenseConflicts(params: {
         });
       }
     }
+    // Book (adapting) ↔ each content license on the book's main page
+    (bookMainPage?.contentLicenses ?? []).forEach((license, index) => {
+      if (areLicensesCompatible(proposedLicense, license) === false) {
+        conflicts.push({ role: `content ${index + 1}`, license, pageTitle: bookMainPage?.title });
+      }
+    });
     return conflicts;
   }
 
@@ -578,6 +587,10 @@ const updateRestackerLicense = async (
                       title: entry.title,
                       pageLicense: entry.license,
                     }))
+                : undefined,
+            bookMainPage:
+              field === "book" && pageBeforeUpdate
+                ? { title: pageBeforeUpdate.title, contentLicenses: pageBeforeUpdate.contentLicense }
                 : undefined,
           })
         : [];
@@ -1060,6 +1073,16 @@ const applyRestackerLicensePlan = async (
           });
         }
       }
+      // The main page's content is the book's own, so the book license must accept it too.
+      const mainPage = pagesById.get(bookCoverId);
+      for (const license of mainPage?.contentLicense ?? []) {
+        if (
+          areLicensesCompatible(proposedBook, license) === false &&
+          areLicensesCompatible(currentBook ?? EMPTY_LICENSE, license) !== false
+        ) {
+          newConflicts.push({ role: "content", license, pageTitle: mainPage?.title });
+        }
+      }
       if (newConflicts.length > 0) {
         const titles = newConflicts
           .slice(0, 5)
@@ -1067,7 +1090,7 @@ const applyRestackerLicensePlan = async (
           .join(", ");
         return res.status(409).send({
           err: true,
-          errMsg: `The plan's book license would conflict with ${newConflicts.length} page(s) that are compliant today (${titles}${
+          errMsg: `The plan's book license would conflict with ${newConflicts.length} license(s) that are compliant today (${titles}${
             newConflicts.length > 5 ? ", …" : ""
           }). Reload the license data and suggest fixes again.`,
           conflicts: newConflicts,

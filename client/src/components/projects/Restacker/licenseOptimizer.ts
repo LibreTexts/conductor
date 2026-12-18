@@ -35,6 +35,10 @@ export type OptimizerRow = {
   pageLicense?: RestackerTocLicense;
   sourceLicense?: RestackerTocLicense;
   contentLicenses?: RestackerTocLicense[];
+  /** The book's main page: its content licenses must also be compatible with the book. */
+  isBookMainPage?: boolean;
+  /** Nesting level in the table of contents, for indenting the page in a plan. */
+  depth?: number;
 };
 
 export type LicenseObjective = "fewest-changes" | "most-permissive" | "weighted";
@@ -105,6 +109,7 @@ export type LicenseChangeReason = "structural" | "source" | "compatible";
 export type LicensePlanPageChange = {
   id: string;
   title: string;
+  depth?: number;
   from?: RestackerTocLicense;
   to: LicenseChoice;
   reason: LicenseChangeReason;
@@ -113,6 +118,7 @@ export type LicensePlanPageChange = {
 export type LicensePlanUnresolved = {
   id: string;
   title: string;
+  depth?: number;
   /** The incompatibilities that remain under the plan's book license. */
   conflicts: LicensePairCompliance[];
 };
@@ -348,6 +354,18 @@ export function proposeLicensePlans(
     return fits;
   };
 
+  // The main page's content is the book's own, so the book license must accept it too.
+  // That depends on the book alone, never on the page's license.
+  const bookContentCache: (boolean | undefined)[][] = [];
+  const bookAcceptsContent = (book: number, pageIndex: number) => {
+    const row = prepared[pageIndex].row;
+    if (!row.isBookMainPage || !row.contentLicenses?.length) return true;
+    const cache = (bookContentCache[book] ??= []);
+    return (cache[pageIndex] ??= row.contentLicenses.every(
+      (content) => areLicensesCompatible(toTocLicense(choices[book]), content) !== false,
+    ));
+  };
+
   const pageTally = (p: PreparedRow, pick: LicenseChoice | null): Tally => {
     const result = pick ?? p.current;
     return {
@@ -398,7 +416,13 @@ export function proposeLicensePlans(
     const picks: (LicenseChoice | null)[] = [];
     for (let i = 0; i < pages.length; i += 1) {
       const page = pages[i];
-      const k = ranked[i].find((candidate) => fitsBook(bookIndex, page.allowed[candidate]));
+      const contentFits = bookAcceptsContent(bookIndex, i);
+      if (!contentFits && bookIndex !== currentBookIndex && bookAcceptsContent(currentBookIndex, i)) {
+        return null;
+      }
+      const k = contentFits
+        ? ranked[i].find((candidate) => fitsBook(bookIndex, page.allowed[candidate]))
+        : undefined;
       if (k === undefined) {
         if (
           bookIndex !== currentBookIndex &&
@@ -465,11 +489,13 @@ function toPlan(
       unresolvable.push({
         id: p.row.id,
         title: p.row.title,
+        depth: p.row.depth,
         conflicts: getLicenseCompliance(
           bookTo,
           p.row.pageLicense ?? EMPTY_LICENSE,
           p.row.sourceLicense ?? EMPTY_LICENSE,
           p.row.contentLicenses ?? [],
+          { bookMainPage: p.row.isBookMainPage },
         ).incompatiblePairs,
       });
       return;
@@ -478,6 +504,7 @@ function toPlan(
     changes.push({
       id: p.row.id,
       title: p.row.title,
+      depth: p.row.depth,
       from: p.row.pageLicense,
       to: pick,
       reason: p.pinnedReason ?? "compatible",

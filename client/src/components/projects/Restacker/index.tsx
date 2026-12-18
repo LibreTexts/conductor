@@ -116,6 +116,7 @@ function ComplianceRowCell({
     row.pageLicense,
     row.sourceLicense,
     row.contentLicenses,
+    { bookMainPage: row.isBookMainPage },
   );
 
   if (!nonCompliant) return <>{children}</>;
@@ -750,7 +751,7 @@ const Restacker: React.FC = () => {
 
   // The main page is listed first, so its own license is checked and edited like any page's.
   const tocChildren = tocData?.toc
-    ? [{ ...tocData.toc, children: [] }, ...(tocData.toc.children ?? [])]
+    ? [{ ...tocData.toc, children: [], isBookMainPage: true }, ...(tocData.toc.children ?? [])]
     : [];
   const rows = flattenToc(
     isCompleted && restackerData?.restacker?.length
@@ -917,6 +918,7 @@ const Restacker: React.FC = () => {
           r.pageLicense,
           r.sourceLicense,
           r.contentLicenses,
+          { bookMainPage: r.isBookMainPage },
         ),
       ).length,
     [rows, bookLicense],
@@ -957,6 +959,7 @@ const Restacker: React.FC = () => {
             detailsRow.pageLicense ?? { label: "", raw: "" },
             detailsRow.sourceLicense ?? { label: "", raw: "" },
             detailsRow.contentLicenses ?? [],
+            { bookMainPage: detailsRow.isBookMainPage },
           )
         : null,
     [detailsRow, bookLicense],

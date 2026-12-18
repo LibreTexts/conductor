@@ -131,11 +131,21 @@ function makePair(
   };
 }
 
+/** Options for a page's compliance check. */
+export type LicenseComplianceOptions = {
+  /**
+   * The book's main page: its content counts as content of the book itself, so the book
+   * license must be compatible with each of its content licenses too.
+   */
+  bookMainPage?: boolean;
+};
+
 export const getLicenseCompliance = (
   bookLicense: RestackerTocLicense,
   pageLicense: RestackerTocLicense,
   sourceLicense: RestackerTocLicense,
   contentLicenses: RestackerTocLicense[],
+  options: LicenseComplianceOptions = {},
 ): LicenseComplianceResult => {
   const pairs: LicensePairCompliance[] = [];
 
@@ -175,6 +185,11 @@ export const getLicenseCompliance = (
     if (pageContent) pairs.push(pageContent);
   });
 
+  // 4. Book (adapting) ↔ each Content license of the book's main page
+  if (options.bookMainPage) {
+    pairs.push(...getBookContentPairs(bookLicense, contentLicenses));
+  }
+
   const incompatiblePairs = pairs.filter((pair) => pair.compatible === false);
   const unknownPairs = pairs.filter((pair) => pair.compatible === null);
   const missingVersions = findMissingVersions([
@@ -200,17 +215,30 @@ export const getLicenseCompliance = (
 
 const EMPTY_LICENSE: RestackerTocLicense = { label: "", raw: "" };
 
+/** Book (adapting) ↔ each content license on the book's main page. */
+export function getBookContentPairs(
+  bookLicense: RestackerTocLicense,
+  contentLicenses: RestackerTocLicense[],
+): LicensePairCompliance[] {
+  return contentLicenses.flatMap((contentLicense, index) => {
+    const pair = makePair("book", bookLicense, `content:${index}`, contentLicense);
+    return pair ? [pair] : [];
+  });
+}
+
 export function isLicenseNonCompliant(
   bookLicense?: RestackerTocLicense,
   pageLicense?: RestackerTocLicense,
   sourceLicense?: RestackerTocLicense,
   contentLicenses?: RestackerTocLicense[],
+  options?: LicenseComplianceOptions,
 ): boolean {
   const result = getLicenseCompliance(
     bookLicense ?? EMPTY_LICENSE,
     pageLicense ?? EMPTY_LICENSE,
     sourceLicense ?? EMPTY_LICENSE,
     contentLicenses ?? [],
+    options,
   );
   return (
     result.incompatiblePairs.length > 0 || result.missingVersions.length > 0
@@ -276,6 +304,7 @@ export function getProposedLicenseCompliance(
     pageLicense?: RestackerTocLicense;
     sourceLicense?: RestackerTocLicense;
     contentLicenses?: RestackerTocLicense[];
+    isBookMainPage?: boolean;
   }[],
 ): LicenseComplianceResult {
   const proposed = buildLicenseFromDraft(proposedLicense, proposedVersion);
@@ -298,6 +327,15 @@ export function getProposedLicenseCompliance(
           pageTitle: r.title,
         },
       });
+      // The main page's content is the book's own content.
+      if (r.isBookMainPage) {
+        for (const contentPair of getBookContentPairs(proposed, r.contentLicenses ?? [])) {
+          pairs.push({
+            ...contentPair,
+            licenseOrigin: { ...contentPair.licenseOrigin, pageTitle: r.title },
+          });
+        }
+      }
     }
 
     const incompatiblePairs = pairs.filter((pair) => pair.compatible === false);
