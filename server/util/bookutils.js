@@ -24,8 +24,6 @@ const licenses = [
     'ccbyncsa',
     'ccbynd',
     'ccbysa',
-    'gnu',
-    'gnudsl',
     'gnufdl',
     'gnugpl',
     'ck12',

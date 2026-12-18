@@ -13,8 +13,6 @@ const licenses = [
     { key: 'ccbyncsa',      text: 'CC BY-NC-SA',            value: 'ccbyncsa'       },
     { key: 'ccbynd',        text: 'CC BY-ND',               value: 'ccbynd'         },
     { key: 'ccbysa',        text: 'CC BY-SA',               value: 'ccbysa'         },
-    { key: 'gnu',           text: 'GNU',                    value: 'gnu'            },
-    { key: 'gnudsl',        text: 'GNU DSL',                value: 'gnudsl'         },
     { key: 'gnufdl',        text: 'GNU FDL',                value: 'gnufdl'         },
     { key: 'gnugpl',        text: 'GNU GPL',                value: 'gnugpl'         },
     { key: 'publicdomain',  text: 'Public Domain',          value: 'publicdomain'   },
@@ -37,6 +35,8 @@ const licenseVersions = licenseVersionsData;
  */
 const LEGACY_LICENSE_ALIASES = {
     multiple: 'mixed',
+    // Generic "GNU" was retired; the Pressbooks importer used it for GPL books.
+    gnu: 'gnugpl',
 };
 
 /**
@@ -52,7 +52,7 @@ const normalizeLicenseKey = (license) => LEGACY_LICENSE_ALIASES[license] ?? lice
   }
 
 /**
- * Returns `version` only when it is one of the license's versions (e.g. GNU DSL
+ * Returns `version` only when it is one of the license's versions (e.g. GNU FDL
  * has no 4.0); otherwise an empty string, so a stale version never carries over.
  * @param {string} license - The license's raw identifier.
  * @param {string} [version] - The version key, e.g. '40'.

@@ -14,6 +14,8 @@ interface RestackerSubPageState {
     "title": string;
     "url": string;
     "license"?: RestackerTocLicense;
+    /** The whole book's license, from `booklicense:` tags. Only the book's main page has one. */
+    bookLicense?: RestackerTocLicense;
     contentLicense?: RestackerTocLicense[];
     sourceLicense?: RestackerTocLicense;
     quotation?: number;
@@ -66,6 +68,7 @@ const RestackerSubPageStateSchema = new Schema<RestackerSubPageState>(
         title: { type: String, required: true },
         url: { type: String, required: true },
         license: { type: RestackerTocLicenseSchema, required: false },
+        bookLicense: { type: RestackerTocLicenseSchema, required: false },
         contentLicense: { type: [RestackerTocLicenseSchema], required: false },
         sourceLicense: { type: RestackerTocLicenseSchema, required: false },
         quotation: { type: Number, required: false },

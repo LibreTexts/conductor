@@ -48,6 +48,8 @@ export const UpdateRestackerLicenseSchema = z.object({
   }),
   body: z.object({
     pageID: z.string().min(1),
+    /** "book" sets the book license, kept on the book's main page apart from its own. */
+    field: z.enum(["page", "book"]).optional(),
     license: licenseSchema,
     version: z.string().optional(),
     force: z.boolean().optional(),

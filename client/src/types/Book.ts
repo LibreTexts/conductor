@@ -93,6 +93,8 @@ export type RestackerStatus = "pending" | "completed" | "failed";
 export type RestackerEntry = {
   id: string;
   license?: RestackerTocLicense;
+  /** The whole book's license (`booklicense:` tags). Only the book's main page has one. */
+  bookLicense?: RestackerTocLicense;
   contentLicense?: RestackerTocLicense[];
   sourceLicense?: RestackerTocLicense;
   status: RestackerStatus;

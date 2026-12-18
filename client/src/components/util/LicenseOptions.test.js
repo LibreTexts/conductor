@@ -21,6 +21,10 @@ describe("legacy license identifiers", () => {
     expect(getLicenseText("multiple")).toBe("Multiple Licenses(Collection)");
     expect(getLicenseText("mixed")).toBe("Multiple Licenses(Collection)");
   });
+
+  it("displays the retired generic 'gnu' value as GNU GPL", () => {
+    expect(getLicenseText("gnu", "3.0")).toBe("GNU GPL 3.0");
+  });
 });
 
 describe("getValidLicenseVersion", () => {
@@ -30,7 +34,7 @@ describe("getValidLicenseVersion", () => {
   });
 
   it("drops a version the license doesn't have", () => {
-    expect(getValidLicenseVersion("gnudsl", "40")).toBe("");
+    expect(getValidLicenseVersion("gnugpl", "40")).toBe("");
     expect(getValidLicenseVersion("gnufdl", "40")).toBe("");
   });
 

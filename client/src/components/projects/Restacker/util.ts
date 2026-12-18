@@ -1,91 +1,20 @@
 import type { RestackerTocLicense } from "../../../types/Book";
-import { getLicenseVersionOptions } from "../../util/LicenseOptions";
+import { getLicenseVersionOptions, normalizeLicenseKey } from "../../util/LicenseOptions";
+import licenseCompatibilityData from "../../../../../shared/license-compatibility.json";
 
-/** CC license keys supported by the compatibility chart (row/column order). */
-const CC_LICENSE_KEYS = [
-  "publicdomain",
-  "ccby",
-  "ccbysa",
-  "ccbync",
-  "ccbynd",
-  "ccbyncsa",
-  "ccbyncnd",
-] as const;
-
-type CcLicenseKey = (typeof CC_LICENSE_KEYS)[number];
+type CompatibilityCell = boolean | { adapting: string[]; original: string[] };
 
 /**
- * Creative Commons license compatibility matrix.
+ * License compatibility matrix, shared with the server (server/util/license-compatibility.ts)
+ * and taken from the licensing team's Restacker-License-Compatibility sheet.
  * Indexed [adapting][original]: may a work under the row license include or adapt
- * material under the column license? NC material only goes into NC works, SA only into
- * the same SA license, ND into nothing, and PD works hold only PD material.
- * @see CC License Compatibility Chart
+ * material under the column license? A cell is true/false, or names the only version
+ * keys (e.g. "30" for 3.0) for which it may. Licenses it doesn't list are unknown.
  */
-const CC_COMPATIBILITY_MATRIX: Record<CcLicenseKey, Record<CcLicenseKey, boolean>> = {
-  publicdomain: {
-    publicdomain: true,
-    ccby: false,
-    ccbysa: false,
-    ccbync: false,
-    ccbynd: false,
-    ccbyncsa: false,
-    ccbyncnd: false,
-  },
-  ccby: {
-    publicdomain: true,
-    ccby: true,
-    ccbysa: false,
-    ccbync: false,
-    ccbynd: false,
-    ccbyncsa: false,
-    ccbyncnd: false,
-  },
-  ccbysa: {
-    publicdomain: true,
-    ccby: true,
-    ccbysa: true,
-    ccbync: false,
-    ccbynd: false,
-    ccbyncsa: false,
-    ccbyncnd: false,
-  },
-  ccbync: {
-    publicdomain: true,
-    ccby: true,
-    ccbysa: false,
-    ccbync: true,
-    ccbynd: false,
-    ccbyncsa: false,
-    ccbyncnd: false,
-  },
-  ccbynd: {
-    publicdomain: true,
-    ccby: true,
-    ccbysa: false,
-    ccbync: false,
-    ccbynd: false,
-    ccbyncsa: false,
-    ccbyncnd: false,
-  },
-  ccbyncsa: {
-    publicdomain: true,
-    ccby: true,
-    ccbysa: false,
-    ccbync: true,
-    ccbynd: false,
-    ccbyncsa: true,
-    ccbyncnd: false,
-  },
-  ccbyncnd: {
-    publicdomain: true,
-    ccby: true,
-    ccbysa: false,
-    ccbync: true,
-    ccbynd: false,
-    ccbyncsa: false,
-    ccbyncnd: false,
-  },
-};
+const LICENSE_COMPATIBILITY_MATRIX = licenseCompatibilityData.matrix as Record<
+  string,
+  Record<string, CompatibilityCell>
+>;
 
 export type LicenseRole =
   | "book"
@@ -119,7 +48,8 @@ export type LicenseComplianceResult = {
 /** Strips the "license:" prefix the API adds → "license:ccby" → "ccby" */
 export function parseLicenseKey(license?: RestackerTocLicense): string | undefined {
   if (!license?.label) return undefined;
-  return license.label.replace(/^license:/, "");
+  // Retired identifiers still on library pages read as their current license ("gnu" → GPL).
+  return normalizeLicenseKey(license.label.replace(/^license:/, ""));
 }
 
 /**
@@ -143,9 +73,8 @@ function findMissingVersions(
     .map(([role, license]) => ({ role, key: parseLicenseKey(license) ?? "" }));
 }
 
-function toCcLicenseKey(key: string): CcLicenseKey | undefined {
-  return CC_LICENSE_KEYS.find((license) => license === key);
-}
+/** "4.0" or "40" → "40", the version-key form the matrix uses. */
+const toVersionKey = (version: string) => version.replace(".", "");
 
 export function areLicensesCompatible(
   licenseAdption?: RestackerTocLicense,
@@ -156,29 +85,27 @@ export function areLicensesCompatible(
 
   if (!keyAdption || !keyOrigin) return null;
 
-  // The CK-12 license only combines with itself.
-  if (keyAdption === "ck12" || keyOrigin === "ck12") {
-    return keyAdption === keyOrigin;
+  const cell = LICENSE_COMPATIBILITY_MATRIX[keyAdption]?.[keyOrigin];
+  if (cell === undefined) {
+    // The CK-12 license only combines with itself, even with an unlisted license.
+    if (keyAdption === "ck12" || keyOrigin === "ck12") return false;
+    return null;
   }
-
-  const ccKeyAdption = toCcLicenseKey(keyAdption);
-  const ccKeyOrigin = toCcLicenseKey(keyOrigin);
-
-  if (!ccKeyAdption || !ccKeyOrigin) return null;
-
-  // Rows = adapting, columns = original (see CC_COMPATIBILITY_MATRIX).
-  const compatible = CC_COMPATIBILITY_MATRIX[ccKeyAdption][ccKeyOrigin];
-  if (!compatible) return false;
+  if (cell === false) return false;
 
   const versionAdption = parseLicenseVersion(licenseAdption?.version);
   const versionOrigin = parseLicenseVersion(licenseOrigin?.version);
-  if (versionAdption && versionOrigin) {
+  // A missing version is reported separately (missingVersions).
+  if (!versionAdption || !versionOrigin) return true;
+
+  if (cell === true) {
     return parseFloat(versionAdption) >= parseFloat(versionOrigin);
   }
-
-  return true;
+  return (
+    cell.adapting.includes(toVersionKey(versionAdption)) &&
+    cell.original.includes(toVersionKey(versionOrigin))
+  );
 }
-
 
 function makePair(
   roleAdption: LicenseRole,
@@ -216,7 +143,8 @@ export const getLicenseCompliance = (
   const bookPage = makePair("book", bookLicense, "page", pageLicense);
   if (bookPage) pairs.push(bookPage);
 
-  // 2. Page ↔ Source — must be an exact license+version match
+  // 2. Page ↔ Source — must be an exact license+version match. Versions only count for
+  // licenses issued in versions, so a stray tag on e.g. Public Domain is ignored.
   const pageKey = parseLicenseKey(pageLicense);
   const sourceKey = parseLicenseKey(sourceLicense);
   const pageVersion = parseLicenseVersion(pageLicense.version);
@@ -224,7 +152,8 @@ export const getLicenseCompliance = (
   if (sourceKey) {
     const compatible =
       pageKey?.toLowerCase() === sourceKey?.toLowerCase() &&
-      (pageVersion ?? "") === (sourceVersion ?? "");
+      (getLicenseVersionOptions(sourceKey).length === 0 ||
+        (pageVersion ?? "") === (sourceVersion ?? ""));
     pairs.push({
       licenseAdption: {
         role: "page",

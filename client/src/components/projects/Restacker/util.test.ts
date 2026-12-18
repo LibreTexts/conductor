@@ -97,7 +97,7 @@ describe("getBulkLicenseSkip", () => {
 });
 
 describe("CK-12 license", () => {
-  it("is incompatible with every other license", () => {
+  it("is incompatible with every other license but Mixed", () => {
     for (const other of ["ccby", "ccbync", "ccbysa", "publicdomain", "gnu"]) {
       expect(isLicenseNonCompliant(lic("ck12"), lic(other, "40"))).toBe(true);
       expect(isLicenseNonCompliant(lic(other, "40"), lic("ck12"))).toBe(true);
@@ -156,6 +156,71 @@ describe("CC compatibility matrix", () => {
     expect(areLicensesCompatible(lic("ccbysa", "40"), lic("ccbysa", "40"))).toBe(true);
     for (const adapting of ["ccby", "ccbysa", "ccbync", "ccbyncsa"]) {
       expect(areLicensesCompatible(lic(adapting, "40"), lic("publicdomain"))).toBe(true);
+    }
+  });
+});
+
+describe("licensing team's compatibility sheet", () => {
+  // Rows = adapting license, values = the original licenses it accepts.
+  // Copied from Restacker-License-Compatibility.xlsx; everything else is Incompatible.
+  const ACCEPTS: Record<string, string[]> = {
+    publicdomain: ["publicdomain"],
+    ccby: ["publicdomain", "ccby"],
+    ccbysa: ["publicdomain", "ccby", "ccbysa"],
+    ccbync: ["publicdomain", "ccby", "ccbync"],
+    ccbynd: ["publicdomain", "ccby"],
+    ccbyncsa: ["publicdomain", "ccby", "ccbync", "ccbyncsa"],
+    ccbyncnd: ["publicdomain", "ccby", "ccbync"],
+    arr: ["arr"],
+    gnufdl: [],
+    gnugpl: ["ccbysa"],
+    ck12: ["ck12"],
+    mixed: [
+      "publicdomain", "ccby", "ccbysa", "ccbync", "ccbynd", "ccbyncsa", "ccbyncnd",
+      "arr", "gnufdl", "gnugpl", "ck12", "mixed",
+    ],
+  };
+  const KEYS = Object.keys(ACCEPTS);
+  // A version each license is issued in, so the GPL/BY-SA cell sees its one valid pair.
+  const VERSION: Record<string, string | undefined> = {
+    ccby: "40", ccbysa: "40", ccbync: "40", ccbynd: "40", ccbyncsa: "40", ccbyncnd: "40",
+    gnufdl: "13", gnugpl: "30",
+  };
+
+  it.each(KEYS.flatMap((a) => KEYS.map((o) => [a, o] as const)))(
+    "%s adapting %s",
+    (adapting, original) => {
+      expect(
+        areLicensesCompatible(
+          lic(adapting, VERSION[adapting]),
+          lic(original, VERSION[original]),
+        ),
+      ).toBe(ACCEPTS[adapting].includes(original));
+    },
+  );
+
+  it("lets GPL include CC BY-SA only as GPL 3.0 with BY-SA 4.0", () => {
+    expect(areLicensesCompatible(lic("gnugpl", "30"), lic("ccbysa", "40"))).toBe(true);
+    expect(areLicensesCompatible(lic("gnugpl", "30"), lic("ccbysa", "30"))).toBe(false);
+    expect(areLicensesCompatible(lic("gnugpl", "20"), lic("ccbysa", "40"))).toBe(false);
+    expect(areLicensesCompatible(lic("ccbysa", "40"), lic("gnugpl", "30"))).toBe(false);
+  });
+
+  it("keeps the newer-version rule within compatible licenses", () => {
+    expect(areLicensesCompatible(lic("ccby", "30"), lic("ccby", "40"))).toBe(false);
+    expect(areLicensesCompatible(lic("ccbysa", "40"), lic("ccby", "30"))).toBe(true);
+  });
+
+  it("reads the retired generic GNU license as GNU GPL", () => {
+    expect(areLicensesCompatible(lic("gnu", "30"), lic("ccbysa", "40"))).toBe(true);
+    expect(areLicensesCompatible(lic("ccby", "40"), lic("gnu", "30"))).toBe(false);
+  });
+
+  it("treats retired or unlisted licenses as unknown", () => {
+    for (const unknown of ["gnudsl", "notalicense"]) {
+      expect(areLicensesCompatible(lic("ccby", "40"), lic(unknown))).toBeNull();
+      expect(areLicensesCompatible(lic(unknown), lic("mixed"))).toBeNull();
+      expect(areLicensesCompatible(lic("ck12"), lic(unknown))).toBe(false);
     }
   });
 });

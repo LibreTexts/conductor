@@ -1643,10 +1643,11 @@ export class PressBookScraper {
     cc0: "publicdomain",
     "public-domain": "publicdomain",
     publicdomain: "publicdomain",
-    gpl: "gnu",
-    "gpl-3.0": "gnu",
-    "gnu-gpl": "gnu",
-    gnu: "gnu",
+    gpl: "gnugpl",
+    "gpl-3.0": "gnugpl",
+    "gnu-gpl": "gnugpl",
+    gnugpl: "gnugpl",
+    gnu: "gnugpl",
     "gnu-fdl": "gnufdl",
     gnufdl: "gnufdl",
     fdl: "gnufdl",
@@ -1716,7 +1717,7 @@ export class PressBookScraper {
       else if (u.includes("/publicdomain/") || u.includes("/zero/"))
         code = "publicdomain";
       else if (u.includes("gnu.org/licenses/fdl")) code = "gnufdl";
-      else if (u.includes("gnu.org/licenses/gpl")) code = "gnu";
+      else if (u.includes("gnu.org/licenses/gpl")) code = "gnugpl";
       else if (u.includes("ck12")) code = "ck12";
     }
 
@@ -1731,7 +1732,7 @@ export class PressBookScraper {
       if (m) versionDigits = `${m[1]}${m[2]}`;
     }
     // Footer-defined defaults for GNU variants (see footer lines 277-284).
-    if (!versionDigits && code === "gnu") versionDigits = "30";
+    if (!versionDigits && code === "gnugpl") versionDigits = "30";
     if (!versionDigits && code === "gnufdl") versionDigits = "13";
 
     const tags: string[] = [];

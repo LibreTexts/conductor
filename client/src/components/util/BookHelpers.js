@@ -1,3 +1,4 @@
+import { normalizeLicenseKey } from './LicenseOptions';
 /**
  * Returns the hex color code for UI presentation of a given content license.
  * @param {String} license - the license identifier to lookup
@@ -13,14 +14,14 @@ const getLicenseColor = (license) => {
         ccbync:         '#b21e38',
         ccbysa:         '#0051d8',
         ccby:           '#9255de',
-        gnu:            '#6a7d00',
+        gnugpl:         '#6a7d00',
         gnufdl:         '#008480',
-        gnudsl:         '#4865ff',
         ck12:           '#a4684d',
         publicdomain:   '#018715',
         fairuse:        '#CF4900',
         notset:         '#001F3F'
     };
+    if (typeof(license) === 'string') license = normalizeLicenseKey(license);
     if (typeof(license) === 'string' && licenseColors.hasOwnProperty(license)) {
         return licenseColors[license];
     }

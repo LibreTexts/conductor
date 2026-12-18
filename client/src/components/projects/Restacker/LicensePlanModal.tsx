@@ -56,7 +56,11 @@ function planSummary(plan: LicensePlan): string {
       } manual review`,
     );
   }
-  const description = LICENSE_OBJECTIVES.find((o) => o.id === plan.objectives[0])?.description;
+  // A plan that several objectives agree on gets one card; its label names them all.
+  const description =
+    plan.objectives.length === 1
+      ? LICENSE_OBJECTIVES.find((o) => o.id === plan.objectives[0])?.description
+      : "This is the best plan under each of the goals named above.";
   return `${parts.join("; ")}. ${description ?? ""}`.trim();
 }
 
