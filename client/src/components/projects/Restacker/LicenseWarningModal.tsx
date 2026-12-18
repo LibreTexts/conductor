@@ -62,9 +62,12 @@ const LicenseWarningModal: React.FC<LicenseWarningModalProps> = ({
                 other.key,
                 other.version ?? "",
               );
+              // A book change can also conflict with the main page's content, not only its license.
               const pageLabel =
                 field === "book" && pair.licenseOrigin.pageTitle
-                  ? pair.licenseOrigin.pageTitle
+                  ? pair.licenseOrigin.role === "page"
+                    ? pair.licenseOrigin.pageTitle
+                    : `${pair.licenseOrigin.pageTitle} (${formatLicenseRole(pair.licenseOrigin.role)})`
                   : formatLicenseRole(other.role);
 
               return (

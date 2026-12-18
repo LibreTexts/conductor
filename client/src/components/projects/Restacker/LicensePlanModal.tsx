@@ -20,6 +20,14 @@ interface LicensePlanModalProps {
   onApply: (plan: LicensePlan) => void;
 }
 
+/**
+ * Pages are indented by their level in the table of contents, as in the Restacker table.
+ * The base matches the cells' px-3 padding, so top-level pages line up with the other columns.
+ */
+const BASE_INDENT = 12;
+const INDENT_PER_LEVEL = 16;
+const pageIndent = (depth = 0) => BASE_INDENT + depth * INDENT_PER_LEVEL;
+
 const REASON_TEXT: Record<LicenseChangeReason | "book", string> = {
   structural: "Core page must be Public Domain",
   source: "Must match the page's source license",
@@ -161,6 +169,7 @@ const LicensePlanModal: React.FC<LicensePlanModalProps> = ({
                         <th
                           scope="row"
                           className={`${cellClass} break-words max-w-[260px] text-left font-normal`}
+                          style={{ paddingLeft: pageIndent(change.depth) }}
                         >
                           {change.title}
                         </th>
@@ -192,7 +201,7 @@ const LicensePlanModal: React.FC<LicensePlanModalProps> = ({
             </Text>
             <ul className="max-h-[20vh] list-disc overflow-y-auto pl-6 text-sm">
               {plan.unresolvable.map((u) => (
-                <li key={u.id}>
+                <li key={u.id} style={{ marginLeft: pageIndent(u.depth) - BASE_INDENT }}>
                   {u.title}
                   {u.conflicts.length > 0 && (
                     <span className="text-red-800">

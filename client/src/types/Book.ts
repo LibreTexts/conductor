@@ -80,6 +80,8 @@ export type RestackerTocEntry = {
   id: string;
   title: string;
   url: string;
+  /** The book's main (cover) page, whose content counts as the book's own. */
+  isBookMainPage?: boolean;
   bookLicense?: RestackerTocLicense;
   pageLicense?: RestackerTocLicense;
   sourceLicense?: RestackerTocLicense;

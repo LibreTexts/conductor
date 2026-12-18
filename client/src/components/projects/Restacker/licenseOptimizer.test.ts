@@ -37,6 +37,7 @@ function expectPlanCompliant(rows: OptimizerRow[], plan: LicensePlan) {
       pageLicense ?? { label: "", raw: "" },
       row.sourceLicense ?? { label: "", raw: "" },
       row.contentLicenses ?? [],
+      { bookMainPage: row.isBookMainPage },
     );
     expect(result.incompatiblePairs, `page ${row.id}`).toEqual([]);
   }
@@ -239,6 +240,64 @@ describe("proposeLicensePlans", () => {
     const [plan] = proposeLicensePlans(rows, lic("ccby", "40"), { fixedBook: true });
     expect(plan.unresolvable.map((u) => u.id)).toEqual(["1"]);
     expect(plan.changes).toEqual([]);
+  });
+
+  it("makes the book license accept the main page's content", () => {
+    const rows = [
+      page("main", {
+        isBookMainPage: true,
+        pageLicense: lic("ccbync", "40"),
+        contentLicenses: [lic("ccbync", "40")],
+      }),
+      page("1", { pageLicense: lic("ccby", "40") }),
+    ];
+    for (const plan of proposeLicensePlans(rows, lic("ccby", "40"))) {
+      expect(plan.unresolvable).toEqual([]);
+      expect(
+        areLicensesCompatible(toTocLicense(plan.book.to), lic("ccbync", "40")),
+      ).not.toBe(false);
+    }
+  });
+
+  it("sends the main page to manual review when the book can't change", () => {
+    const rows = [
+      page("main", {
+        isBookMainPage: true,
+        pageLicense: lic("ccbync", "40"),
+        contentLicenses: [lic("ccbync", "40")],
+      }),
+    ];
+    const [plan] = proposeLicensePlans(rows, lic("ccby", "40"), { fixedBook: true });
+    expect(plan.unresolvable.map((u) => u.id)).toEqual(["main"]);
+    expect(
+      plan.unresolvable[0].conflicts.map((c) => `${c.licenseAdption.role}>${c.licenseOrigin.role}`),
+    ).toContain("book>content:0");
+  });
+
+  it("never proposes a book license that rejects the main page's content", () => {
+    const rows = [
+      page("main", {
+        isBookMainPage: true,
+        pageLicense: lic("ccbync", "40"),
+        contentLicenses: [lic("ccbync", "40")],
+      }),
+      // Five pages a CC BY book would accept without changes.
+      ...[1, 2, 3, 4, 5].map((n) => page(String(n), { pageLicense: lic("ccby", "40") })),
+    ];
+    for (const plan of proposeLicensePlans(rows, lic("ccbync", "40"))) {
+      expect(
+        areLicensesCompatible(toTocLicense(plan.book.to), lic("ccbync", "40")),
+      ).not.toBe(false);
+    }
+  });
+
+  it("keeps each page's table-of-contents depth for indenting", () => {
+    const rows = [
+      page("1", { depth: 0, pageLicense: lic("ccby", "40"), sourceLicense: lic("ccbysa", "40") }),
+      page("1.1", { depth: 1, pageLicense: lic("ccby", "40"), sourceLicense: lic("ccbysa", "40") }),
+    ];
+    const [plan] = proposeLicensePlans(rows, lic("ccbysa", "40"), { fixedBook: true });
+    expect(plan.changes.map((c) => [c.id, c.depth])).toEqual([["1", 0], ["1.1", 1]]);
   });
 
   it("leaves unlicensed pages alone", () => {

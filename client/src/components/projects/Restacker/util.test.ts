@@ -4,6 +4,7 @@ import {
   expandWithDescendants,
   getBulkLicenseSkip,
   getLicenseCompliance,
+  getProposedLicenseCompliance,
   isLicenseNonCompliant,
 } from "./util";
 
@@ -222,5 +223,34 @@ describe("licensing team's compatibility sheet", () => {
       expect(areLicensesCompatible(lic(unknown), lic("mixed"))).toBeNull();
       expect(areLicensesCompatible(lic("ck12"), lic(unknown))).toBe(false);
     }
+  });
+});
+
+describe("the book's main page content", () => {
+  const book = lic("ccby", "40");
+  const page = lic("ccbync", "40");
+  const content = [lic("ccbync", "40")];
+
+  it("must be compatible with the book license", () => {
+    const result = getLicenseCompliance(book, page, lic(""), content, { bookMainPage: true });
+    expect(
+      result.incompatiblePairs.map((p) => `${p.licenseAdption.role}>${p.licenseOrigin.role}`),
+    ).toEqual(["book>page", "book>content:0"]);
+  });
+
+  it("is only checked against the book on the main page", () => {
+    const result = getLicenseCompliance(book, page, lic(""), content);
+    expect(result.pairs.some((p) => p.licenseAdption.role === "book" && p.licenseOrigin.role !== "page")).toBe(false);
+  });
+
+  it("is checked when the book license changes", () => {
+    const rows = [
+      { title: "Main", pageLicense: lic("ccby", "40"), contentLicenses: content, isBookMainPage: true },
+      { title: "Chapter", pageLicense: lic("ccby", "40"), contentLicenses: content },
+    ];
+    const result = getProposedLicenseCompliance("book", rows[0], book, "ccby", "40", rows);
+    expect(
+      result.incompatiblePairs.map((p) => `${p.licenseOrigin.pageTitle}:${p.licenseOrigin.role}`),
+    ).toEqual(["Main:content:0"]);
   });
 });
