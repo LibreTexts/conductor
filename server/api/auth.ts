@@ -12,6 +12,7 @@ import axios from "axios";
 import User from "../models/user.js";
 import conductorErrors from "../conductor-errors.js";
 import { assembleUrl, isEmptyString, isFullURL, maybeDecodeURIComponent } from "../util/helpers.js";
+import { verifyOIDCState } from "../util/oidcState.js";
 import FormData from "form-data";
 import Session from "../models/session.js";
 import { ZodReqWithOptionalUser, ZodReqWithUser } from "../types/Express.js";
@@ -267,25 +268,12 @@ async function completeLogin(req: Request, res: Response) {
     const formURLEncode = (value: string) =>
       encodeURIComponent(value).replace(/%20/g, "+");
 
-    // Compare state nonce
-    const oidc_state = req.cookies[COOKIE_NAMES.OIDC_STATE];
-    const { state: stateQuery } = req.query;
-
-    const safeParseState = (stateStr: string) => {
-      if (!stateStr || typeof stateStr !== "string") {
-        return null;
-      }
-      try {
-        return JSON.parse(stateStr);
-      } catch (e) {
-        logger.error(`Failed to parse state: ${stateStr}`);
-        return null;
-      }
-    };
-
-    const state = safeParseState(stateQuery?.toString() || "");
-    const stateCookie = safeParseState(Buffer.from(oidc_state || "", "base64").toString());
-    if (!state || !stateCookie || state.nonce !== stateCookie.nonce) {
+    // CSRF protection: the callback's state must match the cookie set in initLogin
+    const stateCookie = verifyOIDCState(
+      req.query.state,
+      req.cookies[COOKIE_NAMES.OIDC_STATE]
+    );
+    if (!stateCookie) {
       return res.status(400).send({
         err: true,
         errMsg: conductorErrors.err71,
@@ -349,7 +337,7 @@ async function completeLogin(req: Request, res: Response) {
     const profileData = profileRes.data;
     const centralAttr = profileData.attributes;
     const authSub = profileData.sub || centralAttr.sub;
-    const targetOrg = state.orgID || process.env.ORG_ID
+    const targetOrg = stateCookie.orgID || process.env.ORG_ID
 
     const validUUID = (await z.string().uuid().safeParseAsync(authSub)).success;
 
@@ -451,7 +439,7 @@ async function completeLogin(req: Request, res: Response) {
     }
 
     // Check if redirectURI is a full URL and decode if needed
-    const safeDecoded = maybeDecodeURIComponent(state.redirectURI);
+    const safeDecoded = maybeDecodeURIComponent(stateCookie.redirectURI);
     if (safeDecoded && isFullURL(safeDecoded)) {
       finalRedirectURL = safeDecoded;
     } else if (safeDecoded && !isFullURL(safeDecoded)) {
