@@ -147,7 +147,11 @@ const router = express.Router();
 // corsMiddleware would be replayed to every other library. `*` without
 // credentials is safe to cache.
 const publicCacheableCors = cors({ origin: "*", methods: ["GET"], maxAge: 7200 });
-const PUBLIC_CACHEABLE_PATHS = [/^\/reference\/projects\/[^/]+$/, /^\/authors\/key\/[^/]+$/];
+const PUBLIC_CACHEABLE_PATHS = [
+  /^\/reference\/projects\/[^/]+$/,
+  /^\/reference\/page\/[^/]+\/library\/[^/]+$/,
+  /^\/authors\/key\/[^/]+$/,
+];
 router.use((req, res, next) =>
   (req.method === "GET" || req.method === "OPTIONS") &&
   PUBLIC_CACHEABLE_PATHS.some((re) => re.test(req.path))
