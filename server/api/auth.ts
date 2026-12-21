@@ -1000,7 +1000,7 @@ function optionalGetUserAttributes(
  * @param {String} org - The Organization identifier.
  * @param {String | String[]} role - The role identifier.
  * @param {Boolean} [silent=false] - If true, suppresses error logging.
- * @param {Boolean} [explicit=false] - If true, does not apply superadmin/campusadmin overrides.
+ * @param {Boolean} [explicit=false] - If true, does not apply the superadmin override.
  * @returns {Boolean} True if valid roles are provided and the user has at least one of them, false otherwise.
  */
 const checkHasRole = (
@@ -1044,13 +1044,6 @@ const checkHasRole = (
         ) {
           // OVERRIDE: SuperAdmins always have permission
           return element;
-        } else if (
-          element.org === process.env.ORG_ID &&
-          element.role === "campusadmin" &&
-          !explicit
-        ) {
-          // OVERRIDE: CampusAdmins always have permission in their own instance
-          return element;
         }
         return null;
       }
@@ -1073,7 +1066,7 @@ const checkHasRole = (
  * @param {String} org - The Organization identifier.
  * @param {String | String[]} role - The role identifier.
  * @param {Boolean} [silent=false] - If true, suppresses error logging.
- * @param {Boolean} [explicit=false] - If true, does not apply superadmin/campusadmin overrides.
+ * @param {Boolean} [explicit=false] - If true, does not apply the superadmin override.
  * @returns {Boolean} True if valid roles are provided and the user has at least one of them, false otherwise.
  * @see {@link checkHasRole} for the underlying role-checking logic.
  */
@@ -1107,7 +1100,7 @@ const checkHasRoleByID = async (
  * Method should only be called AFTER the 'getUserAttributes' method in a routing chain.
  * @param {String} org - The Organization identifier.
  * @param {String} role - The role identifier.
- * @param {Boolean} [explicit=false] - If true, does not apply superadmin/campusadmin overrides.
+ * @param {Boolean} [explicit=false] - If true, does not apply the superadmin override.
  * @returns {Function} An Express.js middleware function.
  */
 const checkHasRoleMiddleware = (
@@ -1139,29 +1132,7 @@ const checkHasRoleMiddleware = (
     }
 
     if (req.user.roles !== undefined && Array.isArray(req.user.roles)) {
-      const foundRole = req.user.roles.find((element) => {
-        if (element.org && element.role) {
-          if (element.org === org && matchRoles.includes(element.role?.toLowerCase() || "")) {
-            return element;
-          } else if (
-            element.org === "libretexts" &&
-            element.role === "superadmin" &&
-            !explicit
-          ) {
-            // OVERRIDE: SuperAdmins always have permission
-            return element;
-          } else if (
-            element.org === process.env.ORG_ID &&
-            element.role === "campusadmin" &&
-            !explicit
-          ) {
-            // OVERRIDE: CampusAdmins always have permission in their own instance
-            return element;
-          }
-        }
-        return null;
-      });
-      if (foundRole !== undefined) {
+      if (checkHasRole(req.user, org, matchRoles, true, explicit)) {
         return next();
       }
       return res.status(401).send({
