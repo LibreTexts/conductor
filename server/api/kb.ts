@@ -50,7 +50,7 @@ const openai = new OpenAI({
 /**
  * Determines whether the requesting user is allowed to view internal-only KB pages.
  * Access is strictly limited to LibreTexts users with the harvester, support, or
- * superadmin role (explicit=true disables the campusadmin override). Works with both
+ * superadmin role (explicit=true disables the superadmin override). Works with both
  * a Mongo user document and req.user, since both carry a `roles` array.
  */
 function _canViewInternalKB(user?: { roles?: any[] } | null): boolean {
