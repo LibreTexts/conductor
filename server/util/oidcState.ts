@@ -1,37 +1,63 @@
+import { jwtVerify, SignJWT } from "jose";
+
 export type OIDCState = {
   state: string;
   orgID?: string;
   redirectURI?: string;
 };
 
-function parse(value: string): Record<string, unknown> | null {
-  try {
-    const parsed = JSON.parse(value);
-    return parsed && typeof parsed === "object" ? parsed : null;
-  } catch {
-    return null;
-  }
+// Distinct audience so a state token never verifies as a session JWT (or vice versa).
+const AUDIENCE = "conductor-oidc-state";
+
+/**
+ * Signs the OIDC state for the state cookie. The initiating instance and the callback
+ * instance must share the secret, since campus instances route through a shared callback host.
+ */
+export async function signOIDCState(
+  state: OIDCState,
+  secret: Uint8Array
+): Promise<string> {
+  return new SignJWT({ ...state })
+    .setProtectedHeader({ alg: "HS256" })
+    .setAudience(AUDIENCE)
+    .setIssuedAt()
+    .setExpirationTime("15m")
+    .sign(secret);
 }
 
 /**
- * Checks the OIDC callback's `state` query param against the base64 state cookie set by initLogin.
- * Returns the cookie's state (server-set, so trusted for orgID/redirectURI) on a match, else null.
+ * Checks the OIDC callback's `state` query param against the signed state cookie set by initLogin.
+ * Returns the cookie's state on a match, else null. The signature makes orgID trustworthy.
+ * Callers must still validate redirectURI against the redirect allowlist.
  */
-export function verifyOIDCState(
+export async function verifyOIDCState(
   stateQuery: unknown,
-  stateCookieB64: unknown
-): OIDCState | null {
-  if (typeof stateQuery !== "string" || typeof stateCookieB64 !== "string") {
+  stateCookie: unknown,
+  secret: Uint8Array
+): Promise<OIDCState | null> {
+  if (typeof stateQuery !== "string" || typeof stateCookie !== "string") {
     return null;
   }
-  const query = parse(stateQuery);
-  const cookie = parse(Buffer.from(stateCookieB64, "base64").toString());
+  let query: unknown;
+  let cookie: Record<string, unknown>;
+  try {
+    query = JSON.parse(stateQuery);
+    ({ payload: cookie } = await jwtVerify(stateCookie, secret, {
+      audience: AUDIENCE,
+      algorithms: ["HS256"],
+    }));
+  } catch {
+    return null;
+  }
+  const { state, orgID, redirectURI } = cookie;
   if (
-    typeof cookie?.state !== "string" ||
-    !cookie.state ||
-    query?.state !== cookie.state
+    typeof state !== "string" ||
+    !state ||
+    (query as { state?: unknown } | null)?.state !== state ||
+    (orgID !== undefined && typeof orgID !== "string") ||
+    (redirectURI !== undefined && typeof redirectURI !== "string")
   ) {
     return null;
   }
-  return cookie as OIDCState;
+  return { state, orgID, redirectURI };
 }
