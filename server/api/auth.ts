@@ -12,7 +12,7 @@ import axios from "axios";
 import User from "../models/user.js";
 import conductorErrors from "../conductor-errors.js";
 import { assembleUrl, isEmptyString, isFullURL, maybeDecodeURIComponent } from "../util/helpers.js";
-import { verifyOIDCState } from "../util/oidcState.js";
+import { signOIDCState, verifyOIDCState } from "../util/oidcState.js";
 import FormData from "form-data";
 import Session from "../models/session.js";
 import { ZodReqWithOptionalUser, ZodReqWithUser } from "../types/Express.js";
@@ -51,6 +51,17 @@ const oidcCallback = `${oidcCallbackProto}://${oidcCallbackHost}/api/v1/oidc/lib
 const oidcJWKS = `${oidcBase}/cas/oidc/jwks`;
 const oidcProfile = `${oidcBase}/cas/oidc/profile`;
 const oidcLogout = `${oidcBase}/cas/logout`;
+
+// Shared by initLogin and completeLogin so clearCookie matches the domain the OIDC cookies were set with.
+const oidcCookieOptions: CookieOptions = {
+  encode: String,
+  httpOnly: true,
+  ...(process.env.NODE_ENV === "production" && {
+    sameSite: "lax",
+    domain: process.env.OIDC_CALLBACK_HOST || process.env.CONDUCTOR_DOMAIN,
+    secure: true,
+  }),
+};
 
 // Hosts allowed as post-auth redirect targets, sourced from env or defaulting to commons.libretexts.org.
 // Each entry is matched exactly or as a parent domain (*.entry).
@@ -194,16 +205,23 @@ async function initLogin(req: Request, res: Response) {
 
   const redirectURI = req.query.redirect_uri;
 
+  const stateValue = randomBytes(10).toString("hex");
   const state = JSON.stringify({
-    state: randomBytes(10).toString("hex"),
-    orgID: process.env.ORG_ID,
+    state: stateValue,
     ...(redirectURI && {
       redirectURI: redirectURI.toString(),
     }),
   });
 
-  // Base64 encode state to comply with RFC 6265 cookie standards
-  const base64State = Buffer.from(state).toString("base64");
+  // Signed so the callback instance can trust orgID (campus instances share a callback host)
+  const signedState = await signOIDCState(
+    {
+      state: stateValue,
+      orgID: process.env.ORG_ID,
+      ...(redirectURI && { redirectURI: redirectURI.toString() }),
+    },
+    JWT_SECRET
+  );
 
   const nonce = uuidv4();
   const nonceHash = await bcrypt.hash(nonce, SALT_ROUNDS);
@@ -218,35 +236,17 @@ async function initLogin(req: Request, res: Response) {
 
   const params = new URLSearchParams(_params);
 
-  const prodCookieConfig = {
-    sameSite: "lax" as CookieOptions["sameSite"],
-    domain: process.env.OIDC_CALLBACK_HOST || process.env.CONDUCTOR_DOMAIN,
-    secure: true,
-  };
-
   // Handle redirection for org Commons (non-LibreTexts instances)
   if (
     process.env.CONDUCTOR_DOMAIN &&
     process.env.CONDUCTOR_DOMAIN !== "commons.libretexts.org"
   ) {
     const authRedirectURL = `${oidcCallbackProto}://${process.env.CONDUCTOR_DOMAIN}`;
-    res.cookie(COOKIE_NAMES.AUTH_REDIRECT, authRedirectURL, {
-      encode: String,
-      httpOnly: true,
-      ...(process.env.NODE_ENV === "production" && prodCookieConfig),
-    });
+    res.cookie(COOKIE_NAMES.AUTH_REDIRECT, authRedirectURL, oidcCookieOptions);
   }
 
-  res.cookie(COOKIE_NAMES.OIDC_STATE, base64State, {
-    encode: String,
-    httpOnly: true,
-    ...(process.env.NODE_ENV === "production" && prodCookieConfig),
-  });
-  res.cookie(COOKIE_NAMES.OIDC_NONCE, nonce, {
-    encode: String,
-    httpOnly: true,
-    ...(process.env.NODE_ENV === "production" && prodCookieConfig),
-  });
+  res.cookie(COOKIE_NAMES.OIDC_STATE, signedState, oidcCookieOptions);
+  res.cookie(COOKIE_NAMES.OIDC_NONCE, nonce, oidcCookieOptions);
   return res.redirect(`${oidcAuth}?${params.toString()}`);
 }
 
@@ -269,9 +269,10 @@ async function completeLogin(req: Request, res: Response) {
       encodeURIComponent(value).replace(/%20/g, "+");
 
     // CSRF protection: the callback's state must match the cookie set in initLogin
-    const stateCookie = verifyOIDCState(
+    const stateCookie = await verifyOIDCState(
       req.query.state,
-      req.cookies[COOKIE_NAMES.OIDC_STATE]
+      req.cookies[COOKIE_NAMES.OIDC_STATE],
+      JWT_SECRET
     );
     if (!stateCookie) {
       return res.status(400).send({
@@ -279,6 +280,9 @@ async function completeLogin(req: Request, res: Response) {
         errMsg: conductorErrors.err71,
       });
     }
+    // One-time use: drop the state and nonce cookies (req.cookies still holds them for this request)
+    res.clearCookie(COOKIE_NAMES.OIDC_STATE, oidcCookieOptions);
+    res.clearCookie(COOKIE_NAMES.OIDC_NONCE, oidcCookieOptions);
 
     // Get Access && ID Token
     const encoded = `${formURLEncode(
