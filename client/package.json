@@ -46,7 +46,7 @@
     "@tanstack/react-table": "8.21.3",
     "@tanstack/react-virtual": "3.13.24",
     "@tremor/react": "3.18.7",
-    "@types/jsdom": "21.1.7",
+    "@types/jsdom": "30.0.0",
     "@uiw/react-codemirror": "4.25.4",
     "@uppy/core": "4.5.3",
     "@uppy/drag-drop": "4.2.2",
