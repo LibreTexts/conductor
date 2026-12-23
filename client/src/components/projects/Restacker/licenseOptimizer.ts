@@ -58,7 +58,7 @@ export const LICENSE_OBJECTIVES: {
     id: "most-permissive",
     label: "Most permissive",
     description:
-      "Resolves conflicts with the most open licenses it can (Public Domain, then CC BY, …) for the book and for each page that has to change. Pages that already comply are never changed.",
+      "Resolves conflicts with the most preferred licenses it can (CC BY, then CC BY-SA, …; Public Domain and Mixed last) for the book and for each page that has to change. Pages that already comply are never changed.",
   },
   {
     id: "weighted",
@@ -82,15 +82,20 @@ export const PROPOSABLE_LICENSE_KEYS = [
   "ccbyncnd",
 ] as const;
 
-/** Lower is more permissive. Anything unlisted (ARR, GNU, CK-12, none) ranks as most restrictive. */
+/**
+ * LibreTexts' license preference, lower first: the CC licenses from most to least open, then
+ * Public Domain and Mixed (book only), which are least preferred. Anything unlisted (All Rights
+ * Reserved, GNU, CK-12, none) ranks last and is never proposed.
+ */
 export const LICENSE_RESTRICTIVENESS: Record<string, number> = {
-  publicdomain: 0,
-  ccby: 1,
-  ccbysa: 2,
-  ccbync: 3,
-  ccbyncsa: 4,
-  ccbynd: 5,
-  ccbyncnd: 6,
+  ccby: 0,
+  ccbysa: 1,
+  ccbync: 2,
+  ccbyncsa: 3,
+  ccbynd: 4,
+  ccbyncnd: 5,
+  publicdomain: 6,
+  mixed: 7,
 };
 const UNRANKED_RESTRICTIVENESS = 9;
 
@@ -119,6 +124,11 @@ export type LicensePlanUnresolved = {
   id: string;
   title: string;
   depth?: number;
+  /**
+   * "content": its Source or Content licenses can't be combined under one license.
+   * "no-source": it has neither, so its own license is never changed and is left for review.
+   */
+  reason: "content" | "no-source";
   /** The incompatibilities that remain under the plan's book license. */
   conflicts: LicensePairCompliance[];
 };
@@ -231,21 +241,27 @@ type PreparedRow = {
   /** Candidates that already satisfy the Source and Content rules, current license first. */
   allowed: LicenseChoice[];
   pinnedReason?: Exclude<LicenseChangeReason, "compatible">;
+  /** No Source or Content license: nothing requires a change, so its license is kept. */
+  noSource: boolean;
 };
 
 function prepareRow(row: OptimizerRow): PreparedRow {
   const current = toLicenseChoice(row.pageLicense);
   const pinned = getPinnedLicense(row);
   let domain: LicenseChoice[];
+  // A page with no Source or Content license holds only its own material, so nothing
+  // requires its license to change: it is kept, and the book has to fit it instead.
+  const noSource = !parseLicenseKey(row.sourceLicense) && !row.contentLicenses?.length;
   if (pinned) domain = [pinned.choice];
   // An unlicensed page has nothing to conflict with; inventing a license for it isn't a fix.
-  else if (!current.license) domain = [current];
+  else if (!current.license || noSource) domain = [current];
   else domain = uniqueChoices([current, ...PROPOSABLE_CHOICES]);
   return {
     row,
     current,
     allowed: domain.filter((c) => satisfiesPageRules(row, c)),
     pinnedReason: pinned?.reason,
+    noSource: noSource && !pinned,
   };
 }
 
@@ -498,6 +514,7 @@ function toPlan(
         id: p.row.id,
         title: p.row.title,
         depth: p.row.depth,
+        reason: p.noSource ? "no-source" : "content",
         conflicts: getLicenseCompliance(
           bookTo,
           p.row.pageLicense ?? EMPTY_LICENSE,

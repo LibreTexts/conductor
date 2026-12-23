@@ -111,7 +111,9 @@ describe("proposeLicensePlans", () => {
   });
 
   it("keeps the book license and fixes pages when it is fixed", () => {
-    const rows = [page("1", { pageLicense: lic("ccbyncsa", "40") })];
+    const rows = [
+      page("1", { pageLicense: lic("ccbyncsa", "40"), contentLicenses: [lic("ccby", "40")] }),
+    ];
     const [plan] = proposeLicensePlans(rows, lic("ccby", "40"), {
       fixedBook: true,
       objectives: ["fewest-changes"],
@@ -147,14 +149,44 @@ describe("proposeLicensePlans", () => {
     }
   });
 
-  it("uses the most open license for a page that has to change", () => {
-    const rows = [page("1", { pageLicense: lic("ccbysa", "40") })];
+  it("uses the most preferred license for a page that has to change", () => {
+    const rows = [
+      page("1", { pageLicense: lic("ccbysa", "40"), contentLicenses: [lic("publicdomain")] }),
+    ];
     const plan = planFor(
       proposeLicensePlans(rows, lic("ccby", "40"), { fixedBook: true }),
       "most-permissive",
     );
-    expect(plan.changes.map((c) => c.to.license)).toEqual(["publicdomain"]);
+    // Public Domain would also fit, but CC BY is preferred over it.
+    expect(plan.changes.map((c) => c.to.license)).toEqual(["ccby"]);
     expectPlanCompliant(rows, plan);
+  });
+
+  it("never changes a page with no Source or Content license", () => {
+    const rows = [page("1", { pageLicense: lic("ccbyncsa", "40") })];
+    const [plan] = proposeLicensePlans(rows, lic("ccby", "40"), { fixedBook: true });
+    expect(plan.changes).toEqual([]);
+    expect(plan.unresolvable).toMatchObject([{ id: "1", reason: "no-source" }]);
+  });
+
+  it("prefers a CC book license over Mixed and Public Domain", () => {
+    const rows = [
+      page("1", { pageLicense: lic("ccbyncsa", "40"), contentLicenses: [lic("ccbyncsa", "40")] }),
+    ];
+    const plan = planFor(proposeLicensePlans(rows, lic("ccby", "40")), "most-permissive");
+    expect(plan.book.to).toEqual({ license: "ccbyncsa", version: "40" });
+    expect(plan.changes).toEqual([]);
+  });
+
+  it("never proposes All Rights Reserved", () => {
+    const rows = [
+      page("1", { pageLicense: lic("ccby", "40"), contentLicenses: [lic("ccbyncnd", "40")] }),
+      page("2", { pageLicense: lic("ccbysa", "40"), contentLicenses: [lic("ccby", "40")] }),
+    ];
+    for (const plan of proposeLicensePlans(rows, lic("arr"))) {
+      expect(plan.book.to.license === "arr" && plan.book.changed).toBe(false);
+      expect(plan.changes.some((c) => c.to.license === "arr")).toBe(false);
+    }
   });
 
   it("never moves a page with NC content to a non-NC license", () => {
@@ -332,7 +364,9 @@ describe("proposeLicensePlans", () => {
 
   it("gives different plans for different objectives and merges identical ones", () => {
     const rows = [
-      ...[1, 2, 3, 4, 5].map((n) => page(String(n), { pageLicense: lic("ccbyncsa", "40") })),
+      ...[1, 2, 3, 4, 5].map((n) =>
+        page(String(n), { pageLicense: lic("ccbyncsa", "40"), contentLicenses: [lic("ccby", "40")] }),
+      ),
       page("6", { pageLicense: lic("ccbync", "40"), contentLicenses: [lic("ccbync", "40")] }),
     ];
     const plans = proposeLicensePlans(rows, lic("ccby", "40"));
