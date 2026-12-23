@@ -196,13 +196,17 @@ const LicensePlanModal: React.FC<LicensePlanModalProps> = ({
               {`Needs manual review (${plan.unresolvable.length})`}
             </Text>
             <Text size="sm" className="text-neutral-700">
-              No license fixes these pages. Their source or embedded content can't be combined
-              under one license, so the content itself needs replacing or removing.
+              These pages still conflict under this plan. Where a page's Source or Content
+              licenses can't be combined, that content needs replacing or removing. A page with
+              neither keeps its license, which is yours to review.
             </Text>
             <ul className="max-h-[20vh] list-disc overflow-y-auto pl-6 text-sm">
               {plan.unresolvable.map((u) => (
                 <li key={u.id} style={{ marginLeft: pageIndent(u.depth) - BASE_INDENT }}>
                   {u.title}
+                  {u.reason === "no-source" && (
+                    <span className="text-neutral-700"> (no Source or Content license)</span>
+                  )}
                   {u.conflicts.length > 0 && (
                     <span className="text-red-800">
                       {` (incompatible with ${describeConflicts(u.conflicts)})`}
