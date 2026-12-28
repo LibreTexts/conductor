@@ -218,7 +218,8 @@ export async function CXOneFetch(params: CXOneFetchParams): Promise<Response> {
 
     const result = await request;
     if (!result.ok && !silentFail) {
-      logger.error(result.url);
+      // warn: callers decide if a non-2xx (often a 404 for a deleted page) is a real failure.
+      logger.warn({ url: result.url, status: result.status }, "CXOne request failed");
       throw new Error(
         `Error fetching ${
           params.scope === "files"

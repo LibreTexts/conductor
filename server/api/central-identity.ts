@@ -2153,7 +2153,8 @@ async function _handleUserUpdatedEvent(payload: CentralIdentityUserLifecycleEven
 
     const user = await User.findOne({ centralID: { $eq: payload.uuid } });
     if (!user) {
-      logger.error({ payload }, "_handleUserUpdatedEvent failed: user not found");
+      // Expected: LibreOne users who never signed in to Conductor have no local record yet.
+      logger.info({ central_identity_id: payload.uuid }, "_handleUserUpdatedEvent skipped: user not found");
       return 'notfound';
     }
 

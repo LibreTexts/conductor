@@ -118,7 +118,9 @@ const corsMiddleware = cors({
     if (foundOrigin) {
       return callback(null, origin);
     }
-    return callback(new Error("CORS policy: Not allowed by CORS"));
+    // 403, not Express's default 500: a foreign origin is a client error and must not trip 5XX alarms.
+    // Still an error (not `false`) so the handler never runs for a disallowed origin.
+    return callback(Object.assign(new Error("CORS policy: Not allowed by CORS"), { status: 403 }));
   },
   methods: ["GET", "PUT", "POST", "PATCH", "DELETE", "OPTIONS"],
   allowedHeaders: [

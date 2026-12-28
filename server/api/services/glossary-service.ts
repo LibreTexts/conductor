@@ -1054,7 +1054,9 @@ export default class GlossaryService {
   private static readonly _candidateIDsCache = createResponseCache<number[]>({
     name: "glossary-candidate-ids",
     ttlSeconds: 60 * 60,
-    maxKeys: 50_000,
+    // ~240 B/entry measured, so ~48 MB at the cap. 50k filled inside one TTL on
+    // real library traffic, sending the long tail of page views to CXOne.
+    maxKeys: 200_000,
   });
 
   /**
