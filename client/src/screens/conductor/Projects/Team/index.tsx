@@ -467,7 +467,7 @@ const ProjectTeam = () => {
               <Heading
                 as="h3"
                 level={6}
-                className="m-0! border-t border-neutral-200 px-5 pt-4 pb-2"
+                className="m-0! border-t border-neutral-200 px-5! pt-4! pb-2!"
               >
                 Pending Invitations
               </Heading>
@@ -585,7 +585,7 @@ const ProjectTeam = () => {
                             name={name}
                             size="sm"
                           />
-                          <div className="min-w-0 flex-[1_1_12rem]">
+                          <div className="flex min-w-0 flex-[1_1_12rem] flex-col">
                             <Text size="sm" truncate>
                               {name}
                             </Text>
