@@ -904,7 +904,7 @@ export class PressBookScraper {
     //     "name": "Attribution 4.0 …", "url": "https://…/by/4.0/" }
     // Individual parts/chapters/front-matter/back-matter may override with
     // their own license; otherwise they inherit the book license.
-    await this.fetchLicenseTaxonomy(encodePbURL, auth);
+    await this.fetchLicenseTaxonomy(encodePbURL, log, auth);
     const bookLicense = resolveLicense(metadata?.license, this.licenseTerms);
     logger.info({ detail: [bookLicense] }, "bookLicense");
     result.license = toProjectLicense(bookLicense, this.publicURL);
@@ -1475,19 +1475,36 @@ export class PressBookScraper {
    *     name: "Attribution 4.0 International (CC BY 4.0)",
    *     link: "…", meta: { pb_license_code?: "cc-by", pb_license_url?: "…" } }
    *
-   * Failure is non-fatal: callers fall back to the inline JSON-LD license on
-   * individual posts and to the book-level license from `/metadata`.
+   * A temporary failure is retried once, then stops the import: without the
+   * terms, every page that references a license by ID would lose its license.
+   * A site that refuses or lacks the endpoint can still be imported, using the
+   * inline licenses on `/metadata` and individual posts.
    */
   private async fetchLicenseTaxonomy(
     bookUrl: string,
+    log: (message: string) => void,
     auth?: { username: string; password: string },
   ): Promise<void> {
     const url = `${bookUrl.replace(/\/+$/, "")}/wp-json/wp/v2/license?per_page=100`;
     let terms: any[];
     try {
-      terms = await this.getJson(url, auth);
+      terms = await this.getJson(url, auth).catch(async (err) => {
+        pressbookLog.warn({ err }, "Failed to fetch license taxonomy, retrying");
+        await sleep(1500);
+        return this.getJson(url, auth);
+      });
     } catch (err) {
-      pressbookLog.warn(`Failed to fetch license taxonomy: ${(err as Error).message}`);
+      // 408 and 429 are temporary; any other 4xx will not change on a retry.
+      if (!/^HTTP 4(?!08|29)/.test((err as Error).message)) {
+        throw new Error(
+          "Could not load the book's license list from Pressbooks. Please try the import again.",
+          { cause: err },
+        );
+      }
+      pressbookLog.warn({ err }, "License taxonomy is unavailable");
+      log(
+        "[!] Pressbooks did not provide the book's license list. Some pages may be left without a license.",
+      );
       return;
     }
     if (!Array.isArray(terms)) return;

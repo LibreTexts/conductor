@@ -125,14 +125,21 @@ describe("Pressbooks licenses", () => {
     check({ name: "GNU Lesser General Public License v3.0" }, undefined, undefined, []);
   });
 
-  it("reports a disagreement and does not guess the version", () => {
+  it("reports a disagreement and publishes neither license", () => {
     for (const license of [
       { code: "CC BY", url: `${CC}/licenses/by-sa/3.0/` },
       { code: "cc-by", name: "CC BY-SA 3.0" },
+      { code: "cc-by", name: "All Rights Reserved" },
     ]) {
-      check(license, "CC BY", undefined, ["license:ccby"]);
+      check(license, "CC BY", undefined, []);
+      assert.deepEqual(toPageLicenseTags(license, ["license:ccby", "licenseversion:40"]), []);
+      const project = toProjectLicense(license, BOOK);
+      assert.equal(project?.sourceURL, BOOK);
+      assert.equal(project?.name, undefined);
+      assert.equal(project?.version, undefined);
       assert.match(describeLicenseProblem(license)!, /Conflicting/);
     }
+    assert.deepEqual(toProjectLicense({ code: "cc0", name: "CC BY" }, BOOK), { sourceURL: BOOK });
     assert.equal(
       describeLicenseProblem({ code: "Public Domain", url: `${CC}/publicdomain/zero/1.0/` }),
       undefined,

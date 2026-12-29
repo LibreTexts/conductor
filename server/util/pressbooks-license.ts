@@ -295,11 +295,11 @@ export function describeLicenseProblem(
   const label =
     cleanText(license?.name) || cleanText(license?.code) || cleanText(license?.url);
   if (!label) return undefined;
-  const { key, name, version, url, conflict } = parsePressbooksLicense(license);
+  const { key, version, url, conflict } = parsePressbooksLicense(license);
   if (!key) return `Unrecognized license "${label}"`;
   if (conflict) {
     const sources = [cleanText(license?.code), cleanText(license?.name), url].filter(Boolean);
-    return `Conflicting license information (${sources.join(", ")}), read as ${name}`;
+    return `Conflicting license information (${sources.join(", ")})`;
   }
   if (isCC(key) && !version) return `Could not determine the version of license "${label}"`;
   return undefined;
@@ -308,10 +308,12 @@ export function describeLicenseProblem(
 /**
  * MindTouch tags for the CXOne page-content footer, which expects no dashes in
  * the type and no dot in the version: ["license:ccby", "licenseversion:40"].
+ * Conflicting information gets no tags, since picking a side could grant
+ * permissions the author never gave.
  */
 export function toLicenseTags(license?: PressbooksLicense | null): string[] {
-  const { key, version } = parsePressbooksLicense(license);
-  if (!key) return [];
+  const { key, version, conflict } = parsePressbooksLicense(license);
+  if (!key || conflict) return [];
   const tags = [`license:${LICENSES[key].tag}`];
   // The footer shows CC0 as public domain, which has no version.
   if (version && key !== "cc0") {
@@ -340,7 +342,7 @@ export function toProjectLicense(
   license: PressbooksLicense | null | undefined,
   bookURL: string,
 ): License | undefined {
-  const { key, name, version, url } = parsePressbooksLicense(license);
+  const { key, name, version, url, conflict } = parsePressbooksLicense(license);
   // The picker can't show a custom license, so keep its name where a person
   // reviewing the project will see it.
   const customName = key
@@ -349,8 +351,9 @@ export function toProjectLicense(
   if (!key && !customName && !url) return undefined;
 
   return {
-    ...(name && { name }),
-    ...(version && { version }),
+    // On conflict, a person must pick.
+    ...(name && !conflict && { name }),
+    ...(version && !conflict && { version }),
     ...(url && { url }),
     sourceURL: bookURL,
     ...(customName && { additionalTerms: customName }),
