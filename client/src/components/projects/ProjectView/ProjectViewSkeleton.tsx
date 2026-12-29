@@ -30,7 +30,7 @@ const TileBones = ({ count, cols }: { count: number; cols: string }) => (
   </div>
 );
 
-const PROPERTY_WIDTHS = ["w-16", "w-14", "w-20", "w-16", "w-12"];
+const PROPERTY_WIDTHS = ["w-18", "w-16", "w-14", "w-20", "w-16", "w-12"];
 const TEAM_WIDTHS = ["w-32", "w-28", "w-36"];
 
 /**
@@ -52,7 +52,6 @@ const ProjectViewSkeleton = () => (
               <SkeletonBone shape="round" className="h-6 w-18 shrink-0" />
             </div>
             <div className="flex items-center gap-3 max-sm:hidden">
-              <SkeletonBone className="h-3 w-40" />
               <SkeletonBone shape="control" className="h-8 w-28" />
             </div>
           </div>

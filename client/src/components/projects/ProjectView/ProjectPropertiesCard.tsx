@@ -1,5 +1,6 @@
 import { Badge } from "@libretexts/davis-react";
 import { Project } from "../../../types";
+import CopyValueButton from "../../util/CopyValueButton";
 import { getLibraryName } from "../../util/LibraryOptions";
 import { getClassificationText } from "../../util/ProjectHelpers";
 import { roadmapStepsSimple } from "../../util/RoadmapOptions";
@@ -26,6 +27,12 @@ const BadgeList = ({ items }: { items: string[] }) => (
 const ProjectPropertiesCard = ({ project }: { project: Project }) => (
   <SectionCard title="Project Properties" bodyClassName="px-5 py-4">
     <DetailList>
+      <DetailRow label="Project ID">
+        <span className="-my-1.5 inline-flex items-center gap-1">
+          {project.projectID}
+          <CopyValueButton value={project.projectID} label="Copy Project ID" tooltipPosition="bottom" />
+        </span>
+      </DetailRow>
       {project.status && (
         <DetailRow label="Status">{getProjectStatusLabel(project.status)}</DetailRow>
       )}
