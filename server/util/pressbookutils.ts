@@ -10,9 +10,11 @@ import MindTouch from "./CXOne/index.js";
 import { License } from "../types";
 import {
   describeLicenseProblem,
-  licenseFromString,
+  resolveLicense,
   toLicenseTags,
+  toPageLicenseTags,
   toProjectLicense,
+  type LicenseTerms,
   type PressbooksLicense,
 } from "./pressbooks-license.js";
 import Author, { AuthorInterface, DEFAULT_AUTHOR_PICTURE_URL } from "../models/author";
@@ -437,8 +439,7 @@ export class PressBookScraper {
    * shape — by an inline JSON-LD object. We index both ways so either form
    * resolves to the same canonical `PressbooksLicense`.
    */
-  private licenseTermsById: Map<number, PressbooksLicense> = new Map();
-  private licenseTermsBySlug: Map<string, PressbooksLicense> = new Map();
+  private licenseTerms: LicenseTerms = { byId: new Map(), bySlug: new Map() };
 
   /**
    * Cache of the book's contributor taxonomy, fetched once from
@@ -904,7 +905,7 @@ export class PressBookScraper {
     // Individual parts/chapters/front-matter/back-matter may override with
     // their own license; otherwise they inherit the book license.
     await this.fetchLicenseTaxonomy(encodePbURL, auth);
-    const bookLicense = this.resolveLicense(metadata?.license);
+    const bookLicense = resolveLicense(metadata?.license, this.licenseTerms);
     logger.info({ detail: [bookLicense] }, "bookLicense");
     result.license = toProjectLicense(bookLicense, this.publicURL);
     const licenseProblem = describeLicenseProblem(bookLicense);
@@ -916,6 +917,21 @@ export class PressBookScraper {
     log(
       `[*] bookLicenseTags: ${bookLicenseTags.length ? bookLicenseTags.join(", ") : "(none)"}`,
     );
+    const pageLicenseTags = (
+      pageTitle: string,
+      license: PressbooksLicense | undefined,
+    ): string[] => {
+      const tags = toPageLicenseTags(license, bookLicenseTags);
+      const problem = describeLicenseProblem(license);
+      if (problem) {
+        pressbookLog.warn({ license, pageTitle }, problem);
+        log(
+          `[!] ${problem} on page "${pageTitle}". ` +
+            (tags.length ? "Please check its license." : "The page was left without a license."),
+        );
+      }
+      return tags;
+    };
     // ── 3.3 Resource URL ───────────────────────────────────────────────────────
     result.resourceURL = this.publicURL;
     // ── 3.4 Thumbnail ────────────────────────────────────────────────────────────
@@ -1054,7 +1070,7 @@ export class PressBookScraper {
 
       // isContainer: false — Front Matter items are leaf content pages
       await this.upsertCXOnePage(pagePath, node.title, content, false, [
-        ...this.resolveLicenseTags(fmLicense, bookLicenseTags),
+        ...pageLicenseTags(node.title, fmLicense),
         ...fmContribTags,
       ]);
     }
@@ -1096,7 +1112,7 @@ export class PressBookScraper {
       ]);
       const { html: content = "", license: fmExtraLicense } = contentRes;
       await this.upsertCXOnePage(pagePath, node.title, content, false, [
-        ...this.resolveLicenseTags(fmExtraLicense, bookLicenseTags),
+        ...pageLicenseTags(node.title, fmExtraLicense),
         ...fmExtraContribTags,
       ]);
     }
@@ -1160,7 +1176,7 @@ export class PressBookScraper {
         partContent,
         true,
         [
-          ...this.resolveLicenseTags(partLicense, bookLicenseTags),
+          ...pageLicenseTags(partTitle, partLicense),
           ...partContribTags,
         ],
       );
@@ -1206,7 +1222,7 @@ export class PressBookScraper {
           content,
           false,
           [
-            ...this.resolveLicenseTags(chapterLicense, bookLicenseTags),
+            ...pageLicenseTags(chapterTitle, chapterLicense),
             ...chapterContribTags,
           ],
         );
@@ -1260,7 +1276,7 @@ export class PressBookScraper {
 
       // isContainer: false — Back Matter items are leaf content pages
       await this.upsertCXOnePage(pagePath, node.title, content, false, [
-        ...this.resolveLicenseTags(bmLicense, bookLicenseTags),
+        ...pageLicenseTags(node.title, bmLicense),
         ...bmContribTags,
       ]);
     }
@@ -1302,7 +1318,7 @@ export class PressBookScraper {
       ]);
       const { html: content = "", license: bmExtraLicense } = bmExtraContentRes;
       await this.upsertCXOnePage(pagePath, node.title, content, false, [
-        ...this.resolveLicenseTags(bmExtraLicense, bookLicenseTags),
+        ...pageLicenseTags(node.title, bmExtraLicense),
         ...bmExtraContribTags,
       ]);
     }
@@ -1438,9 +1454,8 @@ export class PressBookScraper {
       //  - an array of term IDs (WP REST core shape)        → look up in cache
       //  - a single term ID                                  → look up in cache
       //  - a slug string                                     → look up in cache
-      // Anything we can't resolve falls back to the book-level license at the
-      // call site in `resolveLicenseTags`.
-      const license = this.resolveLicense(item.license);
+      // No license means the page inherits the book's; see `toPageLicenseTags`.
+      const license = resolveLicense(item.license, this.licenseTerms);
       return { html, license };
     } catch (err) {
       pressbookLog.warn({ err, postType, id }, "Failed to fetch content");
@@ -1494,8 +1509,8 @@ export class PressBookScraper {
             : undefined, // `term.link` is the term's archive page, not the license
       };
       if (typeof term?.id === "number")
-        this.licenseTermsById.set(term.id, license);
-      if (slug) this.licenseTermsBySlug.set(slug.toLowerCase(), license);
+        this.licenseTerms.byId.set(term.id, license);
+      if (slug) this.licenseTerms.bySlug.set(slug.toLowerCase(), license);
     }
   }
 
