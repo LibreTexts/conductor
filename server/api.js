@@ -3203,6 +3203,7 @@ router
   .post(
     authAPI.verifyRequest,
     authAPI.getUserAttributes,
+    authAPI.checkHasRoleMiddleware("libretexts", "kbeditor"),
     middleware.validateZod(kbValidators.AddKbImageValidator),
     kbAPI.imageUploadHandler,
     kbAPI.addKBImage
