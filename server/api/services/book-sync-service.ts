@@ -123,10 +123,14 @@ export const toBookRecord = (
   }
 
   let license = "";
+  let bookLicense = "";
   let program = "";
   coverpage.tags.forEach((tag) => {
     if (tag.startsWith("license:")) {
       license = sanitizeLibraryText(tag.replace("license:", ""));
+    }
+    if (tag.startsWith("booklicense:")) {
+      bookLicense = sanitizeLibraryText(tag.replace("booklicense:", ""));
     }
     if (tag.startsWith("program:")) {
       program = sanitizeLibraryText(tag.replace("program:", ""));
@@ -149,7 +153,8 @@ export const toBookRecord = (
     course,
     shelfPath: normalizeShelfPath(coverpage.path),
     program,
-    license,
+    // The main page's own license stands in for books with no `booklicense:` tag yet.
+    license: bookLicense || license,
     summary: sanitizeOptionalLibraryText(coverpage.summary),
     thumbnail: genThumbnailLink(subdomain, coverpage.id),
     links: {

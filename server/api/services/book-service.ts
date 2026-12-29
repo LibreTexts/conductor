@@ -272,6 +272,9 @@ export default class BookService {
     "authorname:",
     "license:",
     "licenseversion:",
+    // The whole book's license, on the main page (License Restacker).
+    "booklicense:",
+    "booklicenseversion:",
     "source@",
     "stage:",
     "lulu@",

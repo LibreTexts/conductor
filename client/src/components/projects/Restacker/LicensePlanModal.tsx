@@ -197,7 +197,8 @@ const LicensePlanModal: React.FC<LicensePlanModalProps> = ({
             </Text>
             <Text size="sm" className="text-neutral-700">
               These pages still conflict under this plan. Where a page's Source or Content
-              licenses can't be combined, that content needs replacing or removing. A page with
+              licenses can't be combined, that content needs replacing or removing. A Source license
+              that is retired, unknown or missing its version must be corrected first. A page with
               neither keeps its license, which is yours to review.
             </Text>
             <ul className="max-h-[20vh] list-disc overflow-y-auto pl-6 text-sm">

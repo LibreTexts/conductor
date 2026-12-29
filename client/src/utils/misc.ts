@@ -323,6 +323,8 @@ export const DISABLED_PAGE_TAG_PREFIXES = [
   "authorname:",
   "license:",
   "licenseversion:",
+  "booklicense:",
+  "booklicenseversion:",
   "source@",
   "stage:",
   "lulu@",

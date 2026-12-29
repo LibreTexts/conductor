@@ -573,7 +573,12 @@ const Restacker: React.FC = () => {
       type: failed > 0 ? "error" : "success",
       message: `Updated ${updated} ${noun}${
         skipped > 0 ? `, skipped ${skipped} incompatible or unchanged page(s)` : ""
-      }${failed > 0 ? `, ${failed} failed` : ""}.`,
+      }${failed > 0 ? `, ${failed} failed` : ""}.${
+        // The server only writes the book license once every page has succeeded.
+        failed > 0 && bulkJobIncludesBook
+          ? " The book license was not changed. Use Suggest Fixes to try again."
+          : ""
+      }`,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [finishedBulkJob?.jobID]);

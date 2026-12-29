@@ -23,208 +23,25 @@ import {
 } from "../util/book-scan.js";
 import { syncBookStructureFromToc } from "./services/provenance-capture-service.js";
 import { replaceLicenseTags, type LicenseTarget } from "../util/book-scan.js";
-import { LICENSE_VERSIONS, normalizeLicenseKey } from "../util/license-versions.js";
-import { areLicenseKeysCompatible } from "../util/license-compatibility.js";
-
-type RestackerLicenseLike = { label: string; raw: string; version?: string };
-
-const EMPTY_LICENSE: RestackerLicenseLike = { label: "", raw: "" };
+import {
+  PUBLIC_DOMAIN_PAGE_SUFFIXES,
+  bookLicenseOf,
+  buildLicenseFromDraft,
+  buildLicenseTags,
+  findLicenseConflicts,
+  parseLicenseKey,
+  parseLicenseVersion,
+  planLicenseUpdates,
+  runLicenseUpdates,
+  toRestackerLicense,
+  type LicenseJobUpdate,
+  type LicenseSkip,
+  type RestackerLicenseLike,
+} from "../util/restacker-licenses.js";
 
 /** 409 message while a refresh or bulk update holds the restacker lock. */
 const LICENSE_BUSY_MSG =
   "License data is being refreshed or updated. Try again once it has finished.";
-
-/** Strips the "license:" prefix the API adds → "license:ccby" → "ccby" */
-function parseLicenseKey(license?: RestackerLicenseLike): string | undefined {
-  if (!license?.label) return undefined;
-  // Retired identifiers still on library pages read as their current license ("gnu" → GPL).
-  return normalizeLicenseKey(license.label.replace(/^license:/, ""));
-}
-
-function parseLicenseVersion(version?: string): string | undefined {
-  if (!version) return undefined;
-  const v = version.replace(/^licenseversion:/, "");
-  return v.replace(/^(\d)(\d)$/, "$1.$2");
-}
-
-/**
- * Returns true/false if compatibility is known, or null if either license is
- * unrecognized. Mirrors client areLicensesCompatible(licenseAdption, licenseOrigin);
- * both read shared/license-compatibility.json.
- */
-function areLicensesCompatible(
-  licenseAdption?: RestackerLicenseLike,
-  licenseOrigin?: RestackerLicenseLike,
-): boolean | null {
-  const keyAdption = parseLicenseKey(licenseAdption);
-  const keyOrigin = parseLicenseKey(licenseOrigin);
-  if (!keyAdption || !keyOrigin) return null;
-  return areLicenseKeysCompatible(
-    keyAdption,
-    parseLicenseVersion(licenseAdption?.version),
-    keyOrigin,
-    parseLicenseVersion(licenseOrigin?.version),
-  );
-}
-
-function formatVersionDigits(version?: string): string | undefined {
-  if (!version) return undefined;
-  if (version.includes(".")) {
-    const [major, minor] = version.split(".");
-    return `${major}${minor}`;
-  }
-  return version;
-}
-
-/** Same shape as client buildLicenseFromDraft — used for proposed-license checks. */
-function buildLicenseFromDraft(
-  license: string,
-  version?: string,
-): RestackerLicenseLike {
-  if (!license) return EMPTY_LICENSE;
-  // Licenses without versions (Mixed, Public Domain, ...) never carry one.
-  const versionDigits = LICENSE_VERSIONS[license] ? formatVersionDigits(version) : undefined;
-  return {
-    label: license,
-    raw: versionDigits ?? "",
-    version: versionDigits,
-  };
-}
-
-type LicenseConflict = {
-  role: string;
-  license: RestackerLicenseLike;
-  pageTitle?: string;
-};
-
-/**
- * Mirrors client getProposedLicenseCompliance for a page (or book-cover) license change.
- * Returns only definitive incompatibilities (compatible === false).
- */
-function findLicenseConflicts(params: {
-  field: "book" | "page";
-  proposedLicense: RestackerLicenseLike;
-  bookLicense?: RestackerLicenseLike;
-  sourceLicense?: RestackerLicenseLike;
-  contentLicenses?: RestackerLicenseLike[];
-  /** Required for book-wide checks: other pages' current page licenses. */
-  allPages?: { title: string; pageLicense?: RestackerLicenseLike }[];
-  /** For book-wide checks: the book's main page, whose content is the book's own. */
-  bookMainPage?: { title: string; contentLicenses?: RestackerLicenseLike[] };
-}): LicenseConflict[] {
-  const {
-    field,
-    proposedLicense,
-    bookLicense,
-    sourceLicense,
-    contentLicenses,
-    allPages,
-    bookMainPage,
-  } = params;
-  const conflicts: LicenseConflict[] = [];
-
-  // Book license applies book-wide: proposed book ↔ each page license
-  if (field === "book") {
-    for (const page of allPages ?? []) {
-      if (
-        areLicensesCompatible(
-          proposedLicense,
-          page.pageLicense ?? EMPTY_LICENSE,
-        ) === false
-      ) {
-        conflicts.push({
-          role: "page",
-          license: page.pageLicense ?? EMPTY_LICENSE,
-          pageTitle: page.title,
-        });
-      }
-    }
-    // Book (adapting) ↔ each content license on the book's main page
-    (bookMainPage?.contentLicenses ?? []).forEach((license, index) => {
-      if (areLicensesCompatible(proposedLicense, license) === false) {
-        conflicts.push({ role: `content ${index + 1}`, license, pageTitle: bookMainPage?.title });
-      }
-    });
-    return conflicts;
-  }
-
-  const pageLicense = proposedLicense;
-  const effectiveBookLicense = bookLicense ?? EMPTY_LICENSE;
-
-  // 1. Book (adapting) ↔ Page (original)
-  if (
-    areLicensesCompatible(effectiveBookLicense, pageLicense) === false
-  ) {
-    conflicts.push({ role: "book", license: effectiveBookLicense });
-  }
-
-  // 2. Page ↔ Source — exact license+version match (client behavior). Versions only count
-  // for licenses issued in versions, so a stray tag on e.g. Public Domain is ignored.
-  const pageKey = parseLicenseKey(pageLicense);
-  const sourceKey = parseLicenseKey(sourceLicense);
-  if (sourceKey) {
-    const pageVersion = parseLicenseVersion(pageLicense.version);
-    const sourceVersion = parseLicenseVersion(sourceLicense?.version);
-    const compatible =
-      pageKey?.toLowerCase() === sourceKey.toLowerCase() &&
-      (!LICENSE_VERSIONS[sourceKey] || (pageVersion ?? "") === (sourceVersion ?? ""));
-    if (!compatible && sourceLicense) {
-      conflicts.push({ role: "source", license: sourceLicense });
-    }
-  }
-
-  // 3. Page ↔ each Content license
-  (contentLicenses ?? []).forEach((license, index) => {
-    if (areLicensesCompatible(pageLicense, license) === false) {
-      conflicts.push({ role: `content ${index + 1}`, license });
-    }
-  });
-
-  return conflicts;
-}
-
-/** The library tags for a license: `license:`… on a page, `booklicense:`… for the whole book. */
-function buildLicenseTags(
-  license: string,
-  version?: string,
-  target: LicenseTarget = "page",
-): string[] {
-  if (!license) return [];
-  const prefix = target === "book" ? "booklicense" : "license";
-  const tags = [`${prefix}:${license}`];
-  const versionDigits = formatVersionDigits(version);
-  // Clear ("") and licenses without versions (Mixed, Public Domain, ...) never keep one.
-  if (versionDigits && LICENSE_VERSIONS[license]) {
-    tags.push(`${prefix}version:${versionDigits}`);
-  }
-  return tags;
-}
-
-/**
- * The book license: the book main page's `booklicense:` tags. A book without them has no
- * book license; the main page's own license is never used in its place.
- */
-function bookLicenseOf(
-  mainPage?: { bookLicense?: RestackerLicenseLike },
-): RestackerLicenseLike | undefined {
-  return mainPage?.bookLicense?.label ? mainPage.bookLicense : undefined;
-}
-
-function toRestackerLicense(
-  license: string,
-  version?: string,
-): { label: string; raw: string; version?: string } | undefined {
-  if (!license) return undefined;
-  const versionDigits = LICENSE_VERSIONS[license] ? formatVersionDigits(version) : undefined;
-  const versionTag = versionDigits
-    ? `licenseversion:${versionDigits}`
-    : "";
-  return {
-    label: `license:${license}`,
-    raw: versionTag,
-    version: versionTag || undefined,
-  };
-}
 
 /**
  * Writes `license` onto only the given pages of the stored restacker, so concurrent
@@ -636,12 +453,14 @@ const updateRestackerLicense = async (
         field,
       );
 
-      const [error, success] = await bookService.updatePageDetails(
-        pageID,
-        undefined,
-        tags,
-      );
-      if (error || !success) return false;
+      // Written as-is: `updatePageDetails` puts back system tags left out, so a cleared
+      // license or a dropped version would return.
+      try {
+        await bookService.setPageTags(pageID, tags);
+      } catch (err) {
+        logger.error({ err, projectID, pageID }, "Failed to write license tags");
+        return false;
+      }
 
       await setStoredPageLicenses(
         projectID,
@@ -675,44 +494,8 @@ const updateRestackerLicense = async (
   }
 };
 
-/**
- * URL substrings that identify core pages which must always be Public Domain.
- * Mirrors PUBLIC_DOMAIN_PAGE_SUFFIXES in client/src/components/projects/Restacker/index.tsx
- */
-const PUBLIC_DOMAIN_PAGE_SUFFIXES = [
-  "00%3A_Front_Matter/02%3A_InfoPage",
-  "00%3A_Front_Matter/03%3A_Table_of_Contents",
-  "00%3A_Front_Matter/04%3A_Licensing",
-  "zz%3A_Back_Matter/10%3A_Index",
-  "zz%3A_Back_Matter/30%3A_Detailed_Licensing",
-];
-
 /** Max number of concurrent page-tag updates sent to the library during a bulk change. */
 const BULK_LICENSE_CONCURRENCY = 5;
-
-type BulkLicenseSkipReason =
-  | "not-found"
-  | "book"
-  | "structural"
-  | "unchanged"
-  | "no-access"
-  | "conflict";
-
-/** A page's skip decision, reported back to the client. */
-type LicenseSkip = {
-  pageID: string;
-  reason: BulkLicenseSkipReason;
-  conflicts?: LicenseConflict[];
-};
-
-/** One page's license write in a background license job. */
-type LicenseJobUpdate = {
-  pageID: string;
-  licenseTags: string[];
-  storedLicense: RestackerLicenseLike | undefined;
-  /** The page's own license (default), or the book license on the book's main page. */
-  target?: LicenseTarget;
-};
 
 /**
  * Loads the project and its restacker for a license change, answering the request
@@ -776,7 +559,7 @@ async function startLicenseJob(params: {
   projectID: string;
   bookService: BookService;
   updates: LicenseJobUpdate[];
-  /** Written one at a time after every other update (the book cover goes last). */
+  /** Written after every other update, and only if none failed (the book license). */
   finalUpdates?: LicenseJobUpdate[];
   requested: number;
   skipped: number;
@@ -863,7 +646,7 @@ const bulkUpdateRestackerLicense = async (
 
     const target = await loadLicenseTarget(projectID, req.user, res);
     if (!target) return;
-    const { bookService, bookPageIDs, bookCoverId, pagesById } = target;
+    const { bookService, bookPageIDs, pagesById } = target;
     const proposedLicense = buildLicenseFromDraft(license, version);
     const proposedKey = parseLicenseKey(proposedLicense);
     const proposedVersion = parseLicenseVersion(proposedLicense.version);
@@ -965,120 +748,24 @@ const applyRestackerLicensePlan = async (
     if (!target) return;
     const { bookService, bookPageIDs, bookCoverId, pagesById } = target;
 
-    const currentBook = bookLicenseOf(pagesById.get(bookCoverId));
-    const proposedBook = book ? buildLicenseFromDraft(book.license, book.version) : undefined;
-    const bookChanges =
-      !!proposedBook &&
-      ((parseLicenseKey(currentBook) ?? "") !== (parseLicenseKey(proposedBook) ?? "") ||
-        (parseLicenseVersion(currentBook?.version) ?? "") !==
-          (parseLicenseVersion(proposedBook.version) ?? ""));
-    const effectiveBook = (bookChanges ? proposedBook : currentBook) ?? EMPTY_LICENSE;
-
-    const skipped: LicenseSkip[] = [];
-    const updates: LicenseJobUpdate[] = [];
-    /** Each page's license once the plan is applied. */
-    const finalLicenses = new Map(
-      [...pagesById].map(([id, entry]) => [id, entry.license]),
-    );
-    const seen = new Set<string>();
-
-    for (const { pageID, license, version } of assignments) {
-      if (seen.has(pageID)) continue;
-      seen.add(pageID);
-      const page = pagesById.get(pageID);
-      if (!page) {
-        skipped.push({ pageID, reason: "not-found" });
-        continue;
-      }
-      if (
-        PUBLIC_DOMAIN_PAGE_SUFFIXES.some((s) => page.url?.includes(s)) &&
-        license !== "publicdomain"
-      ) {
-        skipped.push({ pageID, reason: "structural" });
-        continue;
-      }
-      const proposedLicense = buildLicenseFromDraft(license, version);
-      if (
-        (parseLicenseKey(page.license) ?? "") === license &&
-        (parseLicenseVersion(page.license?.version) ?? "") ===
-          (parseLicenseVersion(proposedLicense.version) ?? "")
-      ) {
-        skipped.push({ pageID, reason: "unchanged" });
-        continue;
-      }
-      if (!bookPageIDs.has(pageID)) {
-        skipped.push({ pageID, reason: "no-access" });
-        continue;
-      }
-      const conflicts = findLicenseConflicts({
-        field: "page",
-        proposedLicense,
-        bookLicense: effectiveBook,
-        sourceLicense: page.sourceLicense,
-        contentLicenses: page.contentLicense,
-      });
-      if (conflicts.length > 0) {
-        skipped.push({ pageID, reason: "conflict", conflicts });
-        continue;
-      }
-      const storedLicense = toRestackerLicense(license, version);
-      finalLicenses.set(pageID, storedLicense);
-      updates.push({
-        pageID,
-        licenseTags: buildLicenseTags(license, version),
-        storedLicense,
-      });
-    }
-
-    const finalUpdates: LicenseJobUpdate[] = [];
-    if (book && bookChanges && proposedBook) {
-      // Pages the plan leaves in conflict may conflict with any book license; only refuse
-      // a book license that breaks a page that is fine today. The pages above were checked
-      // against this book, so refusing it refuses the whole plan rather than half-applying it.
-      const newConflicts: LicenseConflict[] = [];
-      // Every page, the book's main page included, is checked against the book license.
-      for (const [id, entry] of pagesById) {
-        const finalLicense = finalLicenses.get(id);
-        if (
-          areLicensesCompatible(proposedBook, finalLicense ?? EMPTY_LICENSE) === false &&
-          areLicensesCompatible(currentBook ?? EMPTY_LICENSE, entry.license ?? EMPTY_LICENSE) !==
-            false
-        ) {
-          newConflicts.push({
-            role: "page",
-            license: finalLicense ?? EMPTY_LICENSE,
-            pageTitle: entry.title,
-          });
-        }
-      }
-      // The main page's content is the book's own, so the book license must accept it too.
-      const mainPage = pagesById.get(bookCoverId);
-      for (const license of mainPage?.contentLicense ?? []) {
-        if (
-          areLicensesCompatible(proposedBook, license) === false &&
-          areLicensesCompatible(currentBook ?? EMPTY_LICENSE, license) !== false
-        ) {
-          newConflicts.push({ role: "content", license, pageTitle: mainPage?.title });
-        }
-      }
-      if (newConflicts.length > 0) {
-        const titles = newConflicts
-          .slice(0, 5)
-          .map((c) => `"${c.pageTitle}"`)
-          .join(", ");
-        return res.status(409).send({
-          err: true,
-          errMsg: `The plan's book license would conflict with ${newConflicts.length} license(s) that are compliant today (${titles}${
-            newConflicts.length > 5 ? ", …" : ""
-          }). Reload the license data and suggest fixes again.`,
-          conflicts: newConflicts,
-        });
-      }
-      finalUpdates.push({
-        pageID: bookCoverId,
-        licenseTags: buildLicenseTags(book.license, book.version, "book"),
-        storedLicense: toRestackerLicense(book.license, book.version),
-        target: "book",
+    const { updates, finalUpdates, skipped, bookConflicts } = planLicenseUpdates({
+      assignments,
+      book,
+      bookCoverId,
+      pagesById,
+      bookPageIDs,
+    });
+    if (bookConflicts.length > 0) {
+      const titles = bookConflicts
+        .slice(0, 5)
+        .map((c) => `"${c.pageTitle}"`)
+        .join(", ");
+      return res.status(409).send({
+        err: true,
+        errMsg: `The plan's book license would conflict with ${bookConflicts.length} license(s) that are compliant today (${titles}${
+          bookConflicts.length > 5 ? ", …" : ""
+        }). Reload the license data and suggest fixes again.`,
+        conflicts: bookConflicts,
       });
     }
 
@@ -1108,7 +795,7 @@ const applyRestackerLicensePlan = async (
 /**
  * Writes each update's license to its page on the library, recording progress and each
  * page's stored license as it goes so an interrupted job leaves consistent data.
- * `finalUpdates` run one at a time after all other pages (the book cover goes last).
+ * `finalUpdates` (the book license) run last, and only when every page was written.
  */
 async function runBulkLicenseJob(params: {
   projectID: string;
@@ -1124,8 +811,6 @@ async function runBulkLicenseJob(params: {
     projectID: { $eq: projectID },
     "bulkLicenseJob.jobID": { $eq: jobID },
   };
-  let updated = 0;
-  let failed = 0;
 
   const updatePage = async ({
     pageID,
@@ -1137,8 +822,7 @@ async function runBulkLicenseJob(params: {
     try {
       const currentTags = (await bookService.getPageTags(pageID)).map((tag) => tag["@value"]);
       const tags = replaceLicenseTags(currentTags, licenseTags, target);
-      const [error, success] = await bookService.updatePageDetails(pageID, undefined, tags);
-      if (error || !success) throw new Error(error ?? "unknown");
+      await bookService.setPageTags(pageID, tags);
       ok = true;
       await setStoredPageLicenses(
         projectID,
@@ -1149,8 +833,6 @@ async function runBulkLicenseJob(params: {
     } catch (err) {
       logger.warn({ err, projectID, pageID }, "Bulk license update failed for page");
     }
-    if (ok) updated += 1;
-    else failed += 1;
     await Restacker.updateOne(jobFilter, {
       $inc: {
         "bulkLicenseJob.processed": 1,
@@ -1159,28 +841,21 @@ async function runBulkLicenseJob(params: {
     }).catch((err) => {
       logger.warn({ err, projectID, jobID }, "Failed to record bulk license progress");
     });
+    return ok;
   };
 
-  const queue = [...updates];
-  await Promise.all(
-    Array.from(
-      { length: Math.min(BULK_LICENSE_CONCURRENCY, queue.length) },
-      async () => {
-        for (let next = queue.shift(); next; next = queue.shift()) {
-          await updatePage(next);
-        }
-      },
-    ),
+  const { updated, failed } = await runLicenseUpdates(
+    updates,
+    finalUpdates,
+    BULK_LICENSE_CONCURRENCY,
+    updatePage,
   );
-  for (const update of finalUpdates) {
-    await updatePage(update);
-  }
 
   // Counters are set outright at the end in case a progress write was lost.
   await Restacker.updateOne(jobFilter, {
     $set: {
       "bulkLicenseJob.status": "completed",
-      "bulkLicenseJob.processed": updates.length + finalUpdates.length,
+      "bulkLicenseJob.processed": updated + failed,
       "bulkLicenseJob.updated": updated,
       "bulkLicenseJob.failed": failed,
     },
