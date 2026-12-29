@@ -8,6 +8,13 @@ import {
 import conductorErrors from "../conductor-errors";
 import MindTouch from "./CXOne/index.js";
 import { License } from "../types";
+import {
+  describeLicenseProblem,
+  licenseFromString,
+  toLicenseTags,
+  toProjectLicense,
+  type PressbooksLicense,
+} from "./pressbooks-license.js";
 import Author, { AuthorInterface, DEFAULT_AUTHOR_PICTURE_URL } from "../models/author";
 import sanitizeHtml from "sanitize-html";
 import { sanitizeToHtmlText } from "./sanitize-text.js";
@@ -308,22 +315,6 @@ interface TocShape {
   "front-matter": TocNode[];
   parts: TocPart[];
   "back-matter": TocNode[];
-}
-
-/**
- * Shape of the `license` object as it appears on Pressbooks REST resources
- * (`/metadata`, `/parts/{id}`, `/chapters/{id}`, `/front-matter/{id}`,
- * `/back-matter/{id}`). All fields are optional because Pressbooks publishers
- * may configure the license incompletely.
- *
- *   { "@type": "CreativeWork", "code": "cc-by",
- *     "name": "Attribution 4.0 International (CC BY 4.0)",
- *     "url":  "https://creativecommons.org/licenses/by/4.0/" }
- */
-interface PressbooksLicense {
-  code?: string;
-  name?: string;
-  url?: string;
 }
 
 /**
@@ -915,14 +906,13 @@ export class PressBookScraper {
     await this.fetchLicenseTaxonomy(encodePbURL, auth);
     const bookLicense = this.resolveLicense(metadata?.license);
     logger.info({ detail: [bookLicense] }, "bookLicense");
-    try {
-      result.license = bookLicense
-        ? { name: bookLicense.name, sourceURL: bookLicense.url }
-        : undefined;
-    } catch {
-      result.license = undefined;
+    result.license = toProjectLicense(bookLicense, this.publicURL);
+    const licenseProblem = describeLicenseProblem(bookLicense);
+    if (licenseProblem) {
+      pressbookLog.warn({ bookLicense, bookURL: this.publicURL }, licenseProblem);
+      log(`[!] ${licenseProblem}. Please set it in Project Properties.`);
     }
-    const bookLicenseTags = this.parseLicenseTags(bookLicense);
+    const bookLicenseTags = toLicenseTags(bookLicense);
     log(
       `[*] bookLicenseTags: ${bookLicenseTags.length ? bookLicenseTags.join(", ") : "(none)"}`,
     );
@@ -1501,9 +1491,7 @@ export class PressBookScraper {
           typeof term?.meta?.pb_license_url === "string" &&
           term.meta.pb_license_url.trim() !== ""
             ? term.meta.pb_license_url
-            : typeof term?.link === "string"
-              ? term.link
-              : undefined,
+            : undefined, // `term.link` is the term's archive page, not the license
       };
       if (typeof term?.id === "number")
         this.licenseTermsById.set(term.id, license);
@@ -1583,7 +1571,8 @@ export class PressBookScraper {
    * Accepts:
    *   - `undefined` / `null`           → undefined
    *   - `number`                        → taxonomy lookup by term ID
-   *   - `string`                        → taxonomy lookup by slug
+   *   - `string`                        → taxonomy lookup by slug, else read as
+   *                                       a license URL or code
    *   - `number[]`                      → first non-empty term ID (Pressbooks
    *                                       allows only one license per post)
    *   - `PressbooksLicense` object      → merged with the taxonomy entry whose
@@ -1598,7 +1587,10 @@ export class PressBookScraper {
       return this.licenseTermsById.get(input);
     }
     if (typeof input === "string") {
-      return this.licenseTermsBySlug.get(input.trim().toLowerCase());
+      return (
+        this.licenseTermsBySlug.get(input.trim().toLowerCase()) ??
+        licenseFromString(input)
+      );
     }
     if (Array.isArray(input)) {
       for (const entry of input) {
@@ -1615,9 +1607,9 @@ export class PressBookScraper {
         .find((v): v is PressbooksLicense => v != null);
       if (taxonomyMatch) {
         return {
-          code: obj.code ?? taxonomyMatch.code,
-          name: obj.name ?? taxonomyMatch.name,
-          url: obj.url ?? taxonomyMatch.url,
+          code: obj.code || taxonomyMatch.code,
+          name: obj.name || taxonomyMatch.name,
+          url: obj.url || taxonomyMatch.url,
         };
       }
       return obj;
@@ -1759,7 +1751,9 @@ export class PressBookScraper {
     itemLicense: PressbooksLicense | undefined,
     bookLicenseTags: string[],
   ): string[] {
-    const itemTags = this.parseLicenseTags(itemLicense);
+    const licenseProblem = describeLicenseProblem(itemLicense);
+    if (licenseProblem) pressbookLog.warn({ itemLicense }, licenseProblem);
+    const itemTags = toLicenseTags(itemLicense);
     return itemTags.length > 0 ? itemTags : bookLicenseTags;
   }
 
