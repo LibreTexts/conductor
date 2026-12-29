@@ -43,6 +43,11 @@ export type LicenseComplianceResult = {
   incompatiblePairs: LicensePairCompliance[];
   unknownPairs: LicensePairCompliance[];
   missingVersions: MissingLicenseVersion[];
+  /**
+   * The book has no license. Reported once, on the book's main page (where the book
+   * license is set), so the whole book isn't flagged for it.
+   */
+  missingBookLicense: boolean;
 };
 
 /** Strips the "license:" prefix the API adds → "license:ccby" → "ccby" */
@@ -212,12 +217,16 @@ export const getLicenseCompliance = (
     ),
   ]);
 
+  const missingBookLicense = !!options.bookMainPage && !parseLicenseKey(bookLicense);
+
   return {
-    compliant: incompatiblePairs.length === 0 && missingVersions.length === 0,
+    compliant:
+      incompatiblePairs.length === 0 && missingVersions.length === 0 && !missingBookLicense,
     pairs,
     incompatiblePairs,
     unknownPairs,
     missingVersions,
+    missingBookLicense,
   };
 };
 
@@ -248,9 +257,7 @@ export function isLicenseNonCompliant(
     contentLicenses ?? [],
     options,
   );
-  return (
-    result.incompatiblePairs.length > 0 || result.missingVersions.length > 0
-  );
+  return !result.compliant;
 }
 
 export function formatLicenseRole(role: LicenseRole): string {
@@ -349,12 +356,14 @@ export function getProposedLicenseCompliance(
     const incompatiblePairs = pairs.filter((pair) => pair.compatible === false);
     const unknownPairs = pairs.filter((pair) => pair.compatible === null);
 
+    const missingBookLicense = !parseLicenseKey(proposed);
     return {
-      compliant: incompatiblePairs.length === 0,
+      compliant: incompatiblePairs.length === 0 && !missingBookLicense,
       pairs,
       incompatiblePairs,
       unknownPairs,
       missingVersions: [],
+      missingBookLicense,
     };
   }
 

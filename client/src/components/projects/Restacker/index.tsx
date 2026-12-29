@@ -1023,7 +1023,14 @@ const Restacker: React.FC = () => {
               </Text>
               <Text size="sm">
                 Book License:{" "}
-                {bookLicense ? <LicenseBadge license={bookLicense} /> : "None"}
+                {bookLicense ? (
+                  <LicenseBadge license={bookLicense} />
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-red-700">
+                    <IconAlertTriangle size={14} aria-hidden="true" />
+                    None (compliance issue: the book needs a license)
+                  </span>
+                )}
               </Text>
               {isProcessing && (
                 <Stack

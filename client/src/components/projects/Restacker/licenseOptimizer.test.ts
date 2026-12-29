@@ -169,6 +169,39 @@ describe("proposeLicensePlans", () => {
     expect(plan.unresolvable).toMatchObject([{ id: "1", reason: "no-source" }]);
   });
 
+  it("changes the book, not a page with no Source or Content license, to fit it", () => {
+    const rows = [
+      page("1", { pageLicense: lic("ccbyncsa", "40") }),
+      page("2", { pageLicense: lic("ccby", "40"), contentLicenses: [lic("ccby", "40")] }),
+    ];
+    const plans = proposeLicensePlans(rows, lic("ccby", "40"));
+    expect(plans.length).toBeGreaterThan(0);
+    for (const plan of plans) {
+      expect(plan.changes.map((c) => c.id)).not.toContain("1");
+      expect(plan.unresolvable).toEqual([]);
+      expect(plan.book.changed).toBe(true);
+      expect(
+        areLicensesCompatible(toTocLicense(plan.book.to), lic("ccbyncsa", "40")),
+      ).toBe(true);
+      expectPlanCompliant(rows, plan);
+    }
+  });
+
+  it("always proposes a book license when the book has none", () => {
+    const rows = [
+      page("main", { isBookMainPage: true, pageLicense: lic("ccby", "40") }),
+      page("1", { pageLicense: lic("ccbync", "40") }),
+    ];
+    const plans = proposeLicensePlans(rows, undefined);
+    expect(plans.length).toBeGreaterThan(0);
+    for (const plan of plans) {
+      expect(plan.book.changed).toBe(true);
+      expect(plan.book.to.license).not.toBe("");
+      expect(plan.changes).toEqual([]);
+      expectPlanCompliant(rows, plan);
+    }
+  });
+
   it("flags a page with no Source or Content license that is missing its version", () => {
     const rows = [page("1", { pageLicense: lic("ccby") })];
     for (const plan of proposeLicensePlans(rows, lic("ccby", "40"))) {

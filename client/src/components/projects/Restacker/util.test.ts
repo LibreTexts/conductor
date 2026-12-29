@@ -226,6 +226,31 @@ describe("licensing team's compatibility sheet", () => {
   });
 });
 
+describe("a missing book license", () => {
+  it("is a compliance issue on the book's main page", () => {
+    const result = getLicenseCompliance(lic(""), lic("ccby", "40"), lic(""), [], {
+      bookMainPage: true,
+    });
+    expect(result.missingBookLicense).toBe(true);
+    expect(result.compliant).toBe(false);
+    expect(isLicenseNonCompliant(undefined, lic("ccby", "40"), undefined, [], { bookMainPage: true })).toBe(true);
+  });
+
+  it("isn't reported on every other page", () => {
+    const result = getLicenseCompliance(lic(""), lic("ccby", "40"), lic(""), []);
+    expect(result.missingBookLicense).toBe(false);
+    expect(result.compliant).toBe(true);
+  });
+
+  it("is reported when clearing the book license", () => {
+    const result = getProposedLicenseCompliance("book", {}, lic("ccby", "40"), "", undefined, [
+      { title: "Main", pageLicense: lic("ccby", "40"), isBookMainPage: true },
+    ]);
+    expect(result.missingBookLicense).toBe(true);
+    expect(result.compliant).toBe(false);
+  });
+});
+
 describe("the book's main page content", () => {
   const book = lic("ccby", "40");
   const page = lic("ccbync", "40");
