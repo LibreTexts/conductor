@@ -4,6 +4,7 @@ import CopyValueButton from "../../util/CopyValueButton";
 import { getLibraryName } from "../../util/LibraryOptions";
 import { getClassificationText } from "../../util/ProjectHelpers";
 import { roadmapStepsSimple } from "../../util/RoadmapOptions";
+import EditCardLink from "./EditCardLink";
 import SectionCard from "./SectionCard";
 import { DetailList, DetailRow } from "./DetailList";
 import {
@@ -24,8 +25,15 @@ const BadgeList = ({ items }: { items: string[] }) => (
   </div>
 );
 
-const ProjectPropertiesCard = ({ project }: { project: Project }) => (
-  <SectionCard title="Project Properties" bodyClassName="px-5 py-4">
+const ProjectPropertiesCard = ({ project, canEdit }: { project: Project; canEdit: boolean }) => (
+  <SectionCard
+    secondary
+    title="Project Properties"
+    bodyClassName="px-5 py-4"
+    actions={
+      canEdit && <EditCardLink to={`/projects/${project.projectID}/properties`} label="Edit project properties" />
+    }
+  >
     <DetailList>
       <DetailRow label="Project ID">
         <span className="-my-1.5 inline-flex items-center gap-1">

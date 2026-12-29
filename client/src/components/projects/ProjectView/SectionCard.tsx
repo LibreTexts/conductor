@@ -10,6 +10,8 @@ interface SectionCardProps {
   actions?: ReactNode;
   /** Secondary line under the title. */
   description?: ReactNode;
+  /** Smaller title, for sidebar cards. */
+  secondary?: boolean;
   children?: ReactNode;
   className?: string;
   bodyClassName?: string;
@@ -25,6 +27,7 @@ const SectionCard = ({
   title,
   actions,
   description,
+  secondary,
   children,
   className,
   bodyClassName,
@@ -48,7 +51,13 @@ const SectionCard = ({
       )}
     >
       <div className="min-w-0">
-        <Heading as="h2" level={5} id={id ? `${id}-heading` : undefined} className="m-0!">
+        {/* `!` is needed: Semantic UI's unlayered h2 size overrides Davis's `level`. */}
+        <Heading
+          as="h2"
+          level={5}
+          id={id ? `${id}-heading` : undefined}
+          className={classNames("m-0!", secondary && "text-xl!")}
+        >
           {title}
         </Heading>
         {description && (

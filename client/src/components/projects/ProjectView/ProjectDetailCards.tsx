@@ -6,13 +6,14 @@ import { normalizeURL } from "../../util/HelperFunctions";
 import { PROJECT_ROLE_SORT_ORDER } from "../../util/ProjectHelpers";
 import { checkIsUUID } from "../../../utils/misc";
 import { sanitizeMarkdown } from "../../../utils/sanitizeMarkdown";
+import EditCardLink from "./EditCardLink";
 import SectionCard from "./SectionCard";
 import { DetailList, DetailRow } from "./DetailList";
 
 export const ProjectNotesCard = ({ notes }: { notes: string }) => {
   const html = useMemo(() => sanitizeMarkdown(notes, { breaks: true }), [notes]);
   return (
-    <SectionCard title="Notes" bodyClassName="px-5 py-4">
+    <SectionCard secondary title="Notes" bodyClassName="px-5 py-4">
       <div
         className="prose prose-code:before:hidden prose-code:after:hidden max-w-none text-sm"
         dangerouslySetInnerHTML={{ __html: html }}
@@ -24,7 +25,7 @@ export const ProjectNotesCard = ({ notes }: { notes: string }) => {
 export const ProjectSourceCard = ({ project }: { project: Project }) => {
   const hasDetails = !!(project.author || project.authorEmail || project.license?.name);
   return (
-    <SectionCard title="Source properties" bodyClassName="px-5 py-4">
+    <SectionCard secondary title="Source properties" bodyClassName="px-5 py-4">
       {hasDetails && (
         <DetailList>
           {project.author && <DetailRow label="Author">{project.author}</DetailRow>}
@@ -73,7 +74,7 @@ const ROLE_GROUPS = [
   { key: "auditors", role: "auditor", label: "Auditor" },
 ] as const;
 
-export const ProjectTeamCard = ({ project }: { project: Project }) => {
+export const ProjectTeamCard = ({ project, canEdit }: { project: Project; canEdit: boolean }) => {
   const [showAll, setShowAll] = useState(false);
 
   const team = useMemo(
@@ -97,7 +98,14 @@ export const ProjectTeamCard = ({ project }: { project: Project }) => {
   const visible = showAll || !isLong ? team : team.slice(0, TEAM_PREVIEW_COUNT);
 
   return (
-    <SectionCard title="Team" bodyClassName="px-5 py-4">
+    <SectionCard
+      secondary
+      title="Team"
+      bodyClassName="px-5 py-4"
+      actions={
+        canEdit && <EditCardLink to={`/projects/${project.projectID}/team`} label="Manage project team" />
+      }
+    >
       <ul id="project-team-list" className="m-0 flex list-none flex-col gap-3 p-0">
         {visible.map((member) => (
           <li key={`${member.role}-${member.uuid}`} className="flex items-center gap-3">

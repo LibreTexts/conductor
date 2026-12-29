@@ -268,8 +268,8 @@ const ProjectView = () => {
             aria-label="Project details"
             className="flex min-w-0 flex-[1_1_340px] flex-col gap-6 lg:order-2"
           >
-            <ProjectPropertiesCard project={project} />
-            <ProjectTeamCard project={project} />
+            <ProjectPropertiesCard project={project} canEdit={permissions.isMember} />
+            <ProjectTeamCard project={project} canEdit={permissions.isAdmin} />
             {hasSourceProperties(project) && <ProjectSourceCard project={project} />}
             {project.notes && <ProjectNotesCard notes={project.notes} />}
           </aside>
