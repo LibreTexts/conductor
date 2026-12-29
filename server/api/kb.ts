@@ -120,7 +120,6 @@ async function getKBPage(
       page: kbPage,
     });
   } catch (err: any) {
-    logger.error({ err }, "getKBPage failed");
     if (
       typeof err === "object" &&
       err &&
@@ -131,6 +130,7 @@ async function getKBPage(
         msg: "Page not found",
       });
     }
+    logger.error({ err }, "getKBPage failed");
     return conductor500Err(res);
   }
 }
