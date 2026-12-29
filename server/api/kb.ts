@@ -64,6 +64,12 @@ function _canViewInternalKB(user?: { roles?: any[] } | null): boolean {
   );
 }
 
+/** Same gate as the KB write routes: `kbeditor` in LibreTexts, or superadmin. */
+function _canViewDraftKB(user?: { roles?: any[] } | null): boolean {
+  if (!user) return false;
+  return authAPI.checkHasRole(user, "libretexts", "kbeditor", true);
+}
+
 /**
  * Doc keys are referenced from application code, so changing one can hide help
  * links across the app. Only superadmins may set or clear them.
@@ -108,7 +114,11 @@ async function getKBPage(
 
     // Internal-only pages are hidden from unauthorized users. Return 404 (not 403)
     // to avoid leaking the existence of the page.
-    if (kbPage.internalOnly && !_canViewInternalKB(req.user)) {
+    // Drafts are likewise visible only to KB editors (and superadmins).
+    if (
+      (kbPage.internalOnly && !_canViewInternalKB(req.user)) ||
+      (kbPage.status !== "published" && !_canViewDraftKB(req.user))
+    ) {
       return res.status(404).send({
         err: true,
         msg: "Page not found",
@@ -662,6 +672,7 @@ async function searchKB(
   try {
     const { query } = req.query;
     const canViewInternal = _canViewInternalKB(req.user);
+    const canViewDrafts = _canViewDraftKB(req.user);
 
     // Use MongoDB Atlas Search to search for pages
     const pipeline: Record<string, any>[] = [
@@ -685,6 +696,10 @@ async function searchKB(
     // come after the $search stage).
     if (!canViewInternal) {
       pipeline.push({ $match: { internalOnly: { $ne: true } } });
+    }
+    // Highlights carry body text, so drafts must not reach the public either.
+    if (!canViewDrafts) {
+      pipeline.push({ $match: { status: "published" } });
     }
 
     pipeline.push({
@@ -736,6 +751,10 @@ async function getKBFeaturedContent(
     // Hide featured pages that are internal-only from users who can't view them.
     if (!canViewInternal) {
       pipeline.push({ $match: { "page.internalOnly": { $ne: true } } });
+    }
+    // A featured page moved back to draft stays featured; hide it from the public.
+    if (!_canViewDraftKB(req.user)) {
+      pipeline.push({ $match: { "page.status": "published" } });
     }
 
     pipeline.push({
