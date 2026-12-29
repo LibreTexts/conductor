@@ -25,6 +25,7 @@ const AssetDefaultsSection = ({ control, setValue, licenseOptions }: AssetDefaul
       licenseOptions={licenseOptions}
       sourceURLLabel="File Source URL"
       modifiedLabel="File modified from source"
+      required
     />
     <Controller
       control={control}

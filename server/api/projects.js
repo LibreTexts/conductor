@@ -3971,7 +3971,7 @@ const validate = (method) => {
           body('adaptURL', conductorErrors.err1).optional({ checkFalsy: true }).custom(validateADAPTCourseURL),
           body('cidDescriptors', conductorErrors.err1).optional().custom(validateCIDDescriptors),
           body('associatedOrgs', conductorErrors.err1).optional({ checkFalsy: true }).isArray(),
-          body('defaultFileLicense', conductorErrors.err1).optional({ checkFalsy: true }).isObject().custom(validateDefaultFileLicense),
+          body('defaultFileLicense', conductorErrors.err1).optional().isObject().custom(validateDefaultFileLicense),
           body('projectModules', conductorErrors.err1).optional({ checkFalsy: true }).isObject().custom(validateProjectModules),
           body('defaultPrimaryAuthor', conductorErrors.err1).optional({ checkFalsy: true }).isObject().custom(validateAuthor),
           body('description', conductorErrors.err1).optional({ checkFalsy: true }).isString(),

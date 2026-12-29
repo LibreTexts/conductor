@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Prompt, useHistory, useParams } from "react-router-dom";
-import { useForm } from "react-hook-form";
+import { FieldPath, useForm } from "react-hook-form";
 import { useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
 import { Breadcrumb, Button, Heading, Skeleton, Text } from "@libretexts/davis-react";
@@ -55,7 +55,7 @@ const ProjectProperties = () => {
   const options = useProjectPropertiesOptions(orgSearch);
   const onOrgSearch = debounce((q: string) => setOrgSearch(q.trim()), 250);
 
-  const { control, getValues, setValue, watch, reset, handleSubmit, formState } = useForm<Project>();
+  const { control, getValues, setValue, watch, reset, handleSubmit, setError, clearErrors, formState } = useForm<Project>();
   const { isDirty, isSubmitting, errors } = formState;
 
   useDocumentTitle(`LibreTexts Conductor | Projects | ${project?.title || "Project"} | Properties`, true);
@@ -124,7 +124,13 @@ const ProjectProperties = () => {
       if (data?.projectName && data?.projectURL) {
         handleGlobalError(data.errMsg, data.projectName, data.projectURL);
       } else {
-        handleGlobalError(data?.errMsg ? new Error(data.errMsg) : err);
+        const fieldErrors: { param: string; msg: string }[] = data?.errors ?? [];
+        fieldErrors.forEach(({ param, msg }) => {
+          // The server checks each license as a whole, so show its error on the license picker.
+          const isLicense = param === "license" || param === "defaultFileLicense";
+          setError((isLicense ? `${param}.name` : param) as FieldPath<Project>, { type: "server", message: msg });
+        });
+        handleGlobalError(err);
       }
     }
   };
@@ -172,7 +178,11 @@ const ProjectProperties = () => {
         <form
           id="project-properties-form"
           noValidate
-          onSubmit={handleSubmit(onSubmit, onInvalid)}
+          onSubmit={(e) => {
+            // Server errors on fields without an input would otherwise block every later save.
+            clearErrors();
+            return handleSubmit(onSubmit, onInvalid)(e);
+          }}
           className="grid gap-6 lg:grid-cols-[220px_minmax(0,1fr)]"
         >
           <SectionNav

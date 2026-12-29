@@ -50,7 +50,7 @@ const baseProject = {
   cidDescriptors: [],
   associatedOrgs: [],
   license: emptyLicense,
-  defaultFileLicense: emptyLicense,
+  defaultFileLicense: { ...emptyLicense, name: "CC BY", version: "4.0" },
 };
 
 let location = { pathname: "" };
@@ -135,5 +135,50 @@ describe("Project Properties page", () => {
     expect(await screen.findByText("This field is required.")).toBeInTheDocument();
     expect(put).not.toHaveBeenCalled();
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
+  });
+
+  it("requires a default asset license and marks the field and its section", async () => {
+    api.getProject.mockResolvedValue({ data: { project: { ...baseProject, defaultFileLicense: undefined } } });
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByLabelText(/Project Title/);
+    await user.click(screen.getByRole("button", { name: /Save Changes/ }));
+
+    expect(await screen.findByText("This field is required.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Asset Defaults.*has errors/ })).toBeInTheDocument();
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("shows server field errors on the form and still allows another save", async () => {
+    const msg = "Required field is missing or malformed.";
+    const err = {
+      response: {
+        data: {
+          err: true,
+          errMsg: "Invalid fields supplied.",
+          errors: [
+            { param: "authorEmail", msg },
+            { param: "license", msg },
+            { param: "projectModules", msg },
+          ],
+        },
+      },
+    };
+    put.mockRejectedValueOnce(err);
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByLabelText(/Project Title/);
+    await user.click(screen.getByRole("button", { name: /Save Changes/ }));
+
+    expect(await screen.findAllByText(msg)).toHaveLength(2);
+    expect(screen.getByRole("link", { name: /Source.*has errors/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Page Layout.*has errors/ })).toBeInTheDocument();
+    expect(globalError).toHaveBeenCalledWith(err);
+
+    await user.click(screen.getByRole("button", { name: /Save Changes/ }));
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText(msg)).not.toBeInTheDocument());
   });
 });

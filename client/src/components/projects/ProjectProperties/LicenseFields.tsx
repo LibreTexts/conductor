@@ -1,7 +1,7 @@
 import { Control, UseFormSetValue, useWatch } from "react-hook-form";
 import { FormSection } from "@libretexts/davis-react";
 import { CentralIdentityLicense, Project } from "../../../types";
-import { required } from "../../../utils/formRules";
+import { required as requiredRule } from "../../../utils/formRules";
 import { CheckboxField, SelectField, TextAreaField, TextField } from "./fields";
 import { DESCRIP_MAX_CHARS } from "./constants";
 
@@ -14,6 +14,8 @@ interface LicenseFieldsProps {
   licenseOptions: CentralIdentityLicense[];
   sourceURLLabel: string;
   modifiedLabel: string;
+  /** Makes choosing a license mandatory. */
+  required?: boolean;
 }
 
 /**
@@ -29,6 +31,7 @@ const LicenseFields = ({
   licenseOptions,
   sourceURLLabel,
   modifiedLabel,
+  required,
 }: LicenseFieldsProps) => {
   const name = useWatch({ control, name: `${prefix}.name` });
   const versions = licenseOptions.find((l) => l.name === name)?.versions ?? [];
@@ -52,6 +55,8 @@ const LicenseFields = ({
           placeholder="Select a license…"
           options={licenseOptions.map((l) => ({ value: l.name, label: l.name }))}
           onValueChange={handleNameChange}
+          rules={required ? requiredRule : undefined}
+          required={required}
         />
         {versions.length > 0 && (
           <SelectField
@@ -60,7 +65,7 @@ const LicenseFields = ({
             label="Version"
             placeholder="Select a version…"
             options={versions.map((v) => ({ value: v, label: v }))}
-            rules={required}
+            rules={requiredRule}
             required
           />
         )}

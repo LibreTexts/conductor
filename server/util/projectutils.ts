@@ -118,8 +118,8 @@ export const validateDefaultFileLicense = (obj: object): boolean => {
     return false;
   }
 
-  // Only check if name is present for now
-  if(!('name' in obj) || typeof obj.name !== 'string') {
+  // A license must be chosen, so an empty name is invalid
+  if(!('name' in obj) || typeof obj.name !== 'string' || !obj.name.trim()) {
     return false;
   }
 
