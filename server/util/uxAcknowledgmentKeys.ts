@@ -13,6 +13,7 @@
 export const UX_ACKNOWLEDGMENT_KEYS = {
   COAUTHOR_WELCOME: "coauthor_welcome",
   COAUTHOR_TOOLS_MOVED: "coauthor_tools_moved",
+  PROJECTS_REDESIGN_COMING: "projects_redesign_coming",
   /**
    * The recurring "What's New in Conductor" modal. Unlike every other key here,
    * this one is a WATERMARK rather than a one-off flag: its `data` holds the id

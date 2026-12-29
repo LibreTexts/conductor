@@ -45,7 +45,7 @@ import ReaderResourcesManager from '../../components/ReaderResourcesManager/Read
 import RenderProjectModules from './RenderProjectModules';
 import Breakpoint from '../util/Breakpoints';
 import NextGenInput from '../NextGenInputs/Input.jsx';
-import CoauthorToolsRenamedBanner from './CoauthorToolsRenamedBanner';
+import ProjectsRedesignBanner from './ProjectsRedesignBanner';
 
 import {
   isEmptyString,
@@ -1599,7 +1599,7 @@ const ProjectView = (props) => {
               <Grid padded='horizontally' relaxed>
                 <Grid.Row>
                   <Grid.Column width={16}>
-                    <CoauthorToolsRenamedBanner />
+                    <ProjectsRedesignBanner />
                   </Grid.Column>
                 </Grid.Row>
                 {showProjectCreated &&
