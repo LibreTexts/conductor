@@ -1,4 +1,4 @@
-import { Badge, Text } from "@libretexts/davis-react";
+import { Badge } from "@libretexts/davis-react";
 import {
   IconAccessible,
   IconArrowsJoin,
@@ -10,7 +10,6 @@ import {
   IconTag,
   IconVocabulary,
 } from "@tabler/icons-react";
-import { buildLibraryPageGoURL, buildRemixerURL } from "../../utils/projectHelpers";
 import useClientConfig from "../../hooks/useClientConfig";
 import { ProjectClassification } from "../../types";
 import ProjectToolTile from "./ProjectToolTile";
@@ -63,20 +62,6 @@ const ProjectCoAuthoringToolsButtons: React.FC<ProjectCoAuthoringToolsButtonsPro
           badge={<Badge label="New" variant="primary" size="sm" />}
           external
           href={`/projects/${projectID}/remixer`}
-        />
-        <ProjectToolTile
-          icon={<IconArrowsShuffle size={18} />}
-          label={
-            <>
-              OER Remixer{" "}
-              <Text size="sm" weight="normal" color="muted">
-                (Legacy)
-              </Text>
-            </>
-          }
-          muted
-          external
-          href={buildRemixerURL(libreLibrary, buildLibraryPageGoURL(libreLibrary, libreCoverID))}
         />
         <ProjectToolTile
           icon={<IconAccessible size={18} />}
