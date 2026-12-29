@@ -1,5 +1,6 @@
 import type { RestackerTocLicense } from "../../../types/Book";
 import { getLicenseVersionOptions } from "../../util/LicenseOptions";
+import licenseVersions from "../../../../../shared/license-versions.json";
 import {
   areLicensesCompatible,
   buildLicenseFromDraft,
@@ -125,7 +126,8 @@ export type LicensePlanUnresolved = {
   title: string;
   depth?: number;
   /**
-   * "content": its Source or Content licenses can't be combined under one license.
+   * "content": its Source or Content licenses can't be combined under one license, or its
+   * Source license isn't one that can be set.
    * "no-source": it has neither, so its own license is never changed and is left for review.
    */
   reason: "content" | "no-source";
@@ -212,12 +214,22 @@ export function getPinnedLicense(
   return null;
 }
 
-/** The pinned license when the page doesn't have it yet; used by "Fix All Licenses". */
+/** True for a license and version the server accepts (see server/api/validators/Restacker.ts). */
+function isWritableChoice(choice: LicenseChoice): boolean {
+  const entry = licenseVersions.find((l) => l.license === choice.license);
+  if (!entry) return false;
+  return entry.versions.length === 0 || entry.versions.some((v) => v.key === choice.version);
+}
+
+/**
+ * The pinned license when the page doesn't have it yet; used by "Fix All Licenses". Null when
+ * the source's license can't be written (retired, unknown, or without a valid version).
+ */
 export function getRequiredLicenseFix(
   row: Pick<OptimizerRow, "url" | "pageLicense" | "sourceLicense">,
 ) {
   const pinned = getPinnedLicense(row);
-  if (!pinned) return null;
+  if (!pinned || !isWritableChoice(pinned.choice)) return null;
   return isSameLicenseChoice(pinned.choice, toLicenseChoice(row.pageLicense))
     ? null
     : pinned;
@@ -261,7 +273,12 @@ function prepareRow(row: OptimizerRow): PreparedRow {
   return {
     row,
     current,
-    allowed: domain.filter((c) => satisfiesPageRules(row, c)),
+    // One license the server rejects would reject the whole plan, so such a page is left for
+    // review unless it already has that license.
+    allowed: domain.filter(
+      (c) =>
+        satisfiesPageRules(row, c) && (isSameLicenseChoice(c, current) || isWritableChoice(c)),
+    ),
     pinnedReason: pinned?.reason,
     noSource: noSource && !pinned,
   };

@@ -184,6 +184,10 @@ router.use((req, res, next) => {
   if (req.method === "PATCH" && /^\/projects\/[^/]+\/authorship\/author\/assign$/.test(pathname)) {
     return next();
   }
+  // License plans can list thousands of pages too; parsed after auth with a 2mb limit.
+  if (req.method === "PATCH" && /^\/projects\/[^/]+\/restacker\/license\/plan$/.test(pathname)) {
+    return next();
+  }
   return globalJsonParser(req, res, next);
 });
 router.use(express.urlencoded({ extended: false }));
@@ -4044,6 +4048,7 @@ router.route('/projects/:projectID/restacker/license/bulk').patch(
 router.route('/projects/:projectID/restacker/license/plan').patch(
   authAPI.verifyRequest,
   authAPI.getUserAttributes,
+  express.json({ limit: "2mb" }),
   middleware.validateZod(RestackerValidators.ApplyRestackerLicensePlanSchema),
   restackerAPI.applyRestackerLicensePlan
 );

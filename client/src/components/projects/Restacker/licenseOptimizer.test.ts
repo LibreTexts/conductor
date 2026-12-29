@@ -89,6 +89,34 @@ describe("getRequiredLicenseFix", () => {
   });
 });
 
+describe("a source license that can't be written", () => {
+  it.each([
+    ["retired", lic("gnudsl", "10")],
+    ["unknown", lic("fairuse")],
+    ["with a version it isn't issued in", lic("gnufdl", "40")],
+    ["missing its version", lic("ccby")],
+  ])("leaves the page for review and still fixes the others: %s", (_, sourceLicense) => {
+    const odd = page("odd", { pageLicense: lic("ccbysa", "40"), sourceLicense });
+    const core = page("core", {
+      url: "https://x.libretexts.org/Book/00%3A_Front_Matter/02%3A_InfoPage",
+      pageLicense: lic("ccby", "40"),
+    });
+    expect(getRequiredLicenseFix(odd)).toBeNull();
+    for (const plan of proposeLicensePlans([odd, core], lic("ccbysa", "40"))) {
+      expect(plan.changes.map((c) => c.id)).toEqual(["core"]);
+      expect(plan.unresolvable.map((u) => u.id)).toEqual(["odd"]);
+    }
+  });
+
+  it("keeps a page that already has it", () => {
+    const row = page("1", { pageLicense: lic("fairuse"), sourceLicense: lic("fairuse") });
+    for (const plan of proposeLicensePlans([row], lic("ccby", "40"))) {
+      expect(plan.changes).toEqual([]);
+      expect(plan.unresolvable).toEqual([]);
+    }
+  });
+});
+
 describe("proposeLicensePlans", () => {
   it("proposes no changes for a compliant book", () => {
     const rows = [page("1", { pageLicense: lic("ccby", "40") })];
