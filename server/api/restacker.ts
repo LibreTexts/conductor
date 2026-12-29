@@ -25,7 +25,6 @@ import { syncBookStructureFromToc } from "./services/provenance-capture-service.
 import { replaceLicenseTags, type LicenseTarget } from "../util/book-scan.js";
 import { LICENSE_VERSIONS, normalizeLicenseKey } from "../util/license-versions.js";
 import { areLicenseKeysCompatible } from "../util/license-compatibility.js";
-const LICENSES_WITHOUT_VERSION = new Set(["publicdomain", "arr", "ck12"]);
 
 type RestackerLicenseLike = { label: string; raw: string; version?: string };
 
@@ -83,7 +82,8 @@ function buildLicenseFromDraft(
   version?: string,
 ): RestackerLicenseLike {
   if (!license) return EMPTY_LICENSE;
-  const versionDigits = formatVersionDigits(version);
+  // Licenses without versions (Mixed, Public Domain, ...) never carry one.
+  const versionDigits = LICENSE_VERSIONS[license] ? formatVersionDigits(version) : undefined;
   return {
     label: license,
     raw: versionDigits ?? "",
@@ -193,23 +193,21 @@ function buildLicenseTags(
   const prefix = target === "book" ? "booklicense" : "license";
   const tags = [`${prefix}:${license}`];
   const versionDigits = formatVersionDigits(version);
-  if (
-    versionDigits &&
-    !LICENSES_WITHOUT_VERSION.has(license)
-  ) {
+  // Clear ("") and licenses without versions (Mixed, Public Domain, ...) never keep one.
+  if (versionDigits && LICENSE_VERSIONS[license]) {
     tags.push(`${prefix}version:${versionDigits}`);
   }
   return tags;
 }
 
 /**
- * The book license: the book main page's `booklicense:` tags, or that page's own license
- * while the book has none of its own (every book did before book licenses were split out).
+ * The book license: the book main page's `booklicense:` tags. A book without them has no
+ * book license; the main page's own license is never used in its place.
  */
 function bookLicenseOf(
-  mainPage?: { license?: RestackerLicenseLike; bookLicense?: RestackerLicenseLike },
+  mainPage?: { bookLicense?: RestackerLicenseLike },
 ): RestackerLicenseLike | undefined {
-  return mainPage?.bookLicense?.label ? mainPage.bookLicense : mainPage?.license;
+  return mainPage?.bookLicense?.label ? mainPage.bookLicense : undefined;
 }
 
 function toRestackerLicense(
@@ -217,7 +215,7 @@ function toRestackerLicense(
   version?: string,
 ): { label: string; raw: string; version?: string } | undefined {
   if (!license) return undefined;
-  const versionDigits = formatVersionDigits(version);
+  const versionDigits = LICENSE_VERSIONS[license] ? formatVersionDigits(version) : undefined;
   const versionTag = versionDigits
     ? `licenseversion:${versionDigits}`
     : "";
@@ -632,11 +630,10 @@ const updateRestackerLicense = async (
     // and an Attribution Manager job could rewrite the same page's tags at the same time.
     const result = await tryWithScanLocks(projectID, async () => {
       const currentTags = (await bookService.getPageTags(pageID)).map((tag) => tag["@value"]);
-      const { tags, pinnedBookLicense } = replaceLicenseTags(
+      const tags = replaceLicenseTags(
         currentTags,
         buildLicenseTags(license, version, field),
         field,
-        pageID === bookCoverId,
       );
 
       const [error, success] = await bookService.updatePageDetails(
@@ -652,9 +649,6 @@ const updateRestackerLicense = async (
         updatedLicense,
         field === "book" ? "bookLicense" : "license",
       );
-      if (pinnedBookLicense) {
-        await setStoredPageLicenses(projectID, [pageID], pinnedBookLicense, "bookLicense");
-      }
       return true;
     });
 
@@ -673,13 +667,7 @@ const updateRestackerLicense = async (
 
     return res.send({
       err: false,
-      license: updatedLicense
-        ? {
-            label: license,
-            raw: formatVersionDigits(version) ?? "",
-            version: formatVersionDigits(version),
-          }
-        : undefined,
+      license: updatedLicense ? buildLicenseFromDraft(license, version) : undefined,
     });
   } catch (err) {
     logger.error({ err, projectID: req.params.projectID }, "updateRestackerLicense failed");
@@ -787,8 +775,6 @@ async function loadLicenseTarget(
 async function startLicenseJob(params: {
   projectID: string;
   bookService: BookService;
-  /** The book's main page, which keeps the book license as well as its own. */
-  bookCoverId: string;
   updates: LicenseJobUpdate[];
   /** Written one at a time after every other update (the book cover goes last). */
   finalUpdates?: LicenseJobUpdate[];
@@ -841,7 +827,6 @@ async function startLicenseJob(params: {
         projectID,
         jobID,
         bookService: params.bookService,
-        bookCoverId: params.bookCoverId,
         updates: params.updates,
         finalUpdates: params.finalUpdates ?? [],
         requested: params.requested,
@@ -928,13 +913,7 @@ const bulkUpdateRestackerLicense = async (
       toUpdate.push(pageID);
     }
 
-    const responseLicense = proposedKey
-      ? {
-          label: license,
-          raw: formatVersionDigits(version) ?? "",
-          version: formatVersionDigits(version),
-        }
-      : undefined;
+    const responseLicense = proposedKey ? buildLicenseFromDraft(license, version) : undefined;
 
     if (toUpdate.length === 0) {
       return res.send({ err: false, license: responseLicense, queued: 0, skipped });
@@ -945,7 +924,6 @@ const bulkUpdateRestackerLicense = async (
     const jobID = await startLicenseJob({
       projectID,
       bookService,
-      bookCoverId,
       updates: toUpdate.map((pageID) => ({ pageID, licenseTags, storedLicense })),
       requested: pageIDs.length,
       skipped: skipped.length,
@@ -1112,7 +1090,6 @@ const applyRestackerLicensePlan = async (
     const jobID = await startLicenseJob({
       projectID,
       bookService,
-      bookCoverId,
       updates,
       finalUpdates,
       requested: assignments.length + (book ? 1 : 0),
@@ -1137,13 +1114,12 @@ async function runBulkLicenseJob(params: {
   projectID: string;
   jobID: string;
   bookService: BookService;
-  bookCoverId: string;
   updates: LicenseJobUpdate[];
   finalUpdates: LicenseJobUpdate[];
   requested: number;
   skipped: number;
 }) {
-  const { projectID, jobID, bookService, bookCoverId, updates, finalUpdates } = params;
+  const { projectID, jobID, bookService, updates, finalUpdates } = params;
   const jobFilter = {
     projectID: { $eq: projectID },
     "bulkLicenseJob.jobID": { $eq: jobID },
@@ -1160,12 +1136,7 @@ async function runBulkLicenseJob(params: {
     let ok = false;
     try {
       const currentTags = (await bookService.getPageTags(pageID)).map((tag) => tag["@value"]);
-      const { tags, pinnedBookLicense } = replaceLicenseTags(
-        currentTags,
-        licenseTags,
-        target,
-        pageID === bookCoverId,
-      );
+      const tags = replaceLicenseTags(currentTags, licenseTags, target);
       const [error, success] = await bookService.updatePageDetails(pageID, undefined, tags);
       if (error || !success) throw new Error(error ?? "unknown");
       ok = true;
@@ -1175,9 +1146,6 @@ async function runBulkLicenseJob(params: {
         storedLicense,
         target === "book" ? "bookLicense" : "license",
       );
-      if (pinnedBookLicense) {
-        await setStoredPageLicenses(projectID, [pageID], pinnedBookLicense, "bookLicense");
-      }
     } catch (err) {
       logger.warn({ err, projectID, pageID }, "Bulk license update failed for page");
     }

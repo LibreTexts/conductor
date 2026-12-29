@@ -744,10 +744,9 @@ const Restacker: React.FC = () => {
 
   const bookPageId = tocData?.toc?.id;
   // The book's main page keeps the book license (`booklicense:`) apart from its own license.
-  // A book that has no book license yet falls back to the main page's own license.
+  // A book without one has no book license; the main page's own license never stands in.
   const bookMainPage = restackerData?.restacker?.find((r) => r.id === bookPageId);
-  const bookLicenseInherited = !bookMainPage?.bookLicense?.label;
-  const bookLicense = bookLicenseInherited ? bookMainPage?.license : bookMainPage?.bookLicense;
+  const bookLicense = bookMainPage?.bookLicense?.label ? bookMainPage.bookLicense : undefined;
 
   // The main page is listed first, so its own license is checked and edited like any page's.
   const tocChildren = tocData?.toc
@@ -1022,17 +1021,10 @@ const Restacker: React.FC = () => {
                 Status:{" "}
                 {capitalizeFirstLetter(progressData?.status ?? tocData?.status)}
               </Text>
-              {(() => {
-                if (!bookLicense?.label) return null;
-                return (
-                  <Text size="sm">
-                    Book License: <LicenseBadge license={bookLicense} />
-                    {bookLicenseInherited && (
-                      <> (taken from the main page's own license until a book license is set)</>
-                    )}
-                  </Text>
-                );
-              })()}
+              <Text size="sm">
+                Book License:{" "}
+                {bookLicense ? <LicenseBadge license={bookLicense} /> : "None"}
+              </Text>
               {isProcessing && (
                 <Stack
                   direction="horizontal"

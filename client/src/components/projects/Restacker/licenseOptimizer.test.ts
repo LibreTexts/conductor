@@ -169,6 +169,22 @@ describe("proposeLicensePlans", () => {
     expect(plan.unresolvable).toMatchObject([{ id: "1", reason: "no-source" }]);
   });
 
+  it("flags a page with no Source or Content license that is missing its version", () => {
+    const rows = [page("1", { pageLicense: lic("ccby") })];
+    for (const plan of proposeLicensePlans(rows, lic("ccby", "40"))) {
+      expect(plan.changes).toEqual([]);
+      expect(plan.unresolvable).toMatchObject([
+        { id: "1", reason: "no-source", missingVersion: true, conflicts: [] },
+      ]);
+    }
+    const [versioned] = proposeLicensePlans(
+      [page("1", { pageLicense: lic("ccbyncsa", "40") })],
+      lic("ccby", "40"),
+      { fixedBook: true },
+    );
+    expect(versioned.unresolvable[0].missingVersion).toBe(false);
+  });
+
   it("prefers a CC book license over Mixed and Public Domain", () => {
     const rows = [
       page("1", { pageLicense: lic("ccbyncsa", "40"), contentLicenses: [lic("ccbyncsa", "40")] }),

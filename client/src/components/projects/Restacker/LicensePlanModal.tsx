@@ -205,7 +205,11 @@ const LicensePlanModal: React.FC<LicensePlanModalProps> = ({
                 <li key={u.id} style={{ marginLeft: pageIndent(u.depth) - BASE_INDENT }}>
                   {u.title}
                   {u.reason === "no-source" && (
-                    <span className="text-neutral-700"> (no Source or Content license)</span>
+                    <span className="text-neutral-700">
+                      {u.missingVersion
+                        ? " (no Source or Content license; missing its version)"
+                        : " (no Source or Content license)"}
+                    </span>
                   )}
                   {u.conflicts.length > 0 && (
                     <span className="text-red-800">

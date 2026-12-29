@@ -100,43 +100,35 @@ describe("book license tags", () => {
   });
 
   it("replaces only the book license on the main page", () => {
-    const { tags, pinnedBookLicense } = replaceLicenseTags(
+    const tags = replaceLicenseTags(
       [...coverTags, "booklicense:ccby", "booklicenseversion:40"],
       ["booklicense:ccbync", "booklicenseversion:40"],
       "book",
-      true,
     );
     assert.deepEqual(tags, [...coverTags, "booklicense:ccbync", "booklicenseversion:40"]);
-    assert.equal(pinnedBookLicense, undefined);
   });
 
-  it("keeps the inherited book license when the main page's own license changes", () => {
-    const { tags, pinnedBookLicense } = replaceLicenseTags(
-      coverTags,
-      ["license:publicdomain"],
-      "page",
-      true,
+  it("clears the book license and its version", () => {
+    const tags = replaceLicenseTags(
+      [...coverTags, "booklicense:ccby", "booklicenseversion:40"],
+      [],
+      "book",
     );
-    assert.deepEqual(tags, [
-      "author@jane",
-      "booklicense:ccby",
-      "booklicenseversion:40",
-      "license:publicdomain",
-    ]);
-    assert.deepEqual(pinnedBookLicense, {
-      label: "license:ccby",
-      raw: "licenseversion:40",
-      version: "licenseversion:40",
-    });
+    assert.deepEqual(tags, coverTags);
   });
 
-  it("pins nothing on other pages or once a book license exists", () => {
-    assert.equal(replaceLicenseTags(coverTags, ["license:ccby"], "page", false).pinnedBookLicense, undefined);
-    assert.equal(
-      replaceLicenseTags([...coverTags, "booklicense:ccby"], ["license:ccby"], "page", true)
-        .pinnedBookLicense,
-      undefined,
+  it("drops a stale version when the new license has none", () => {
+    const tags = replaceLicenseTags(
+      [...coverTags, "booklicense:ccby", "booklicenseversion:40"],
+      ["booklicense:mixed"],
+      "book",
     );
+    assert.deepEqual(tags, [...coverTags, "booklicense:mixed"]);
+  });
+
+  it("leaves the book license alone when the main page's own license changes", () => {
+    const tags = replaceLicenseTags(coverTags, ["license:publicdomain"], "page");
+    assert.deepEqual(tags, ["author@jane", "license:publicdomain"]);
   });
 
   it("reads the book license during a scan", () => {

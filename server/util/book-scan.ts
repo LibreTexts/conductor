@@ -89,27 +89,13 @@ export function bookLicenseFromTags(tags: string[]): License | undefined {
   );
 }
 
-/**
- * The tags to write when `licenseTags` replace a page's `target` license. Writing the main page's
- * own license while the book has no `booklicense:` tag yet would change the book license too, since
- * it falls back to that page's license; so the current one is first kept as the book license.
- * Returns that kept license as `pinnedBookLicense`, for the caller to store.
- */
+/** The tags to write when `licenseTags` replace a page's `target` license. */
 export function replaceLicenseTags(
   currentTags: string[],
   licenseTags: string[],
   target: LicenseTarget,
-  isBookMainPage: boolean,
-): { tags: string[]; pinnedBookLicense?: License } {
-  const kept = currentTags.filter((t) => !isLicenseTag(t, target));
-  const pinnedBookLicense =
-    target === "page" && isBookMainPage && !currentTags.some((t) => isLicenseTag(t, "book"))
-      ? licenseFromTags(currentTags)
-      : undefined;
-  const pinTags = pinnedBookLicense
-    ? toLicenseTarget(currentTags.filter((t) => isLicenseTag(t, "page")), "book")
-    : [];
-  return { tags: [...kept, ...pinTags, ...licenseTags], pinnedBookLicense };
+): string[] {
+  return [...currentTags.filter((t) => !isLicenseTag(t, target)), ...licenseTags];
 }
 
 /** The Restacker's stored fields for one page. Content fields only when the body was scanned. */
