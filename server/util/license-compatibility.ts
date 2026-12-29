@@ -24,6 +24,11 @@ const toVersionKey = (version: string) => version.replace(".", "");
  * Whether a work under `keyAdapting` may include material under `keyOriginal`.
  * Versions are in "4.0" form. Returns null when either license is unknown.
  * A missing version is reported separately, so it doesn't make a pair incompatible.
+ *
+ * This lookup is duplicated in the client's `areLicensesCompatible`
+ * (client/src/components/projects/Restacker/util.ts), which the Restacker table and
+ * "Suggest Fixes" use. Both read the same shared/license-compatibility.json; keep the two
+ * lookups in step when changing either.
  */
 export function areLicenseKeysCompatible(
   keyAdapting: string,

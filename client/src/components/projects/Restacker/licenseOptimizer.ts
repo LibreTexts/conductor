@@ -129,6 +129,8 @@ export type LicensePlanUnresolved = {
    * "no-source": it has neither, so its own license is never changed and is left for review.
    */
   reason: "content" | "no-source";
+  /** The page's own license is one issued in versions but has none tagged. */
+  missingVersion: boolean;
   /** The incompatibilities that remain under the plan's book license. */
   conflicts: LicensePairCompliance[];
 };
@@ -515,6 +517,7 @@ function toPlan(
         title: p.row.title,
         depth: p.row.depth,
         reason: p.noSource ? "no-source" : "content",
+        missingVersion: isLicenseVersionMissing(p.row.pageLicense),
         conflicts: getLicenseCompliance(
           bookTo,
           p.row.pageLicense ?? EMPTY_LICENSE,

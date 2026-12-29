@@ -116,4 +116,15 @@ describe("LicensePlanModal", () => {
     expect(rowHeaders.length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: /^Apply .* Plan$/ })).toBeTruthy();
   });
+
+  it("says when a page for manual review is only missing its version", () => {
+    const missing = proposeLicensePlans(
+      [{ id: "1", title: "Chapter 1", pageLicense: { label: "ccby", raw: "" } }],
+      lic("ccby", "40"),
+    );
+    render(<LicensePlanModal open plans={missing} onCancel={() => {}} onApply={() => {}} />);
+    expect(
+      screen.getByText(/no Source or Content license; missing its version/),
+    ).toBeTruthy();
+  });
 });

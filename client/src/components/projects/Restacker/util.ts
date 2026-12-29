@@ -76,6 +76,14 @@ function findMissingVersions(
 /** "4.0" or "40" → "40", the version-key form the matrix uses. */
 const toVersionKey = (version: string) => version.replace(".", "");
 
+/**
+ * Whether a work under `licenseAdption` may include material under `licenseOrigin`.
+ * Returns null when either license is unknown.
+ *
+ * The lookup below is duplicated in `areLicenseKeysCompatible`
+ * (server/util/license-compatibility.ts), which the server's checks use. Both read the same
+ * shared/license-compatibility.json; keep the two lookups in step when changing either.
+ */
 export function areLicensesCompatible(
   licenseAdption?: RestackerTocLicense,
   licenseOrigin?: RestackerTocLicense,
