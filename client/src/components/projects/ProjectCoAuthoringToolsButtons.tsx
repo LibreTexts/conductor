@@ -58,8 +58,7 @@ const ProjectCoAuthoringToolsButtons: React.FC<ProjectCoAuthoringToolsButtonsPro
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         <ProjectToolTile
           icon={<IconArrowsShuffle size={18} />}
-          label="OER Remixer v3"
-          badge={<Badge label="New" variant="primary" size="sm" />}
+          label="OER Remixer"
           external
           href={`/projects/${projectID}/remixer`}
         />
@@ -72,12 +71,14 @@ const ProjectCoAuthoringToolsButtons: React.FC<ProjectCoAuthoringToolsButtonsPro
         <ProjectToolTile
           icon={<IconLockAccess size={18} />}
           label="Attribution Manager"
+          badge={<Badge label="New" variant="primary" size="sm" />}
           external
           href={`/projects/${projectID}/authorship`}
         />
         <ProjectToolTile
           icon={<IconArrowsJoin size={18} />}
           label="Content Sources"
+          badge={<Badge label="New" variant="primary" size="sm" />}
           external
           href={`/projects/${projectID}/content-sources`}
         />
