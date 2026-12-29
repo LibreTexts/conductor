@@ -90,6 +90,15 @@ const ComplianceDetails: React.FC<ComplianceDetailsProps> = ({
             className="my-3"
           />
         ))}
+        {compliance?.missingBookLicense && (
+          <Alert
+            variant="error"
+            title="Missing book license"
+            message="The book has no license. Set one in this page's Book License cell, or use Suggest Fixes."
+            showIcon
+            className="my-3"
+          />
+        )}
         {editableMissing.length > 0 && (
           <Alert
             variant="error"

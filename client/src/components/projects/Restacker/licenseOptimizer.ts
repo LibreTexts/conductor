@@ -336,11 +336,13 @@ export function proposeLicensePlans(
   const prepared = rows.map(prepareRow);
 
   const currentBook = toLicenseChoice(bookLicense);
-  // A book license missing its version is itself non-compliant, so it can't be kept.
+  // A missing book license, or one missing its version, is itself non-compliant, so it can't
+  // be kept.
+  const keepsCurrentBook = !!currentBook.license && !isLicenseVersionMissing(bookLicense);
   const bookDomain = options.fixedBook
     ? [currentBook]
     : uniqueChoices([
-        ...(isLicenseVersionMissing(bookLicense) ? [] : [currentBook]),
+        ...(keepsCurrentBook ? [currentBook] : []),
         ...PROPOSABLE_CHOICES,
         ...BOOK_ONLY_CHOICES,
       ]);
