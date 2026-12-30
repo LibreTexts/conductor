@@ -54,6 +54,19 @@ const glossaryService = new GlossaryService();
 
 export type RemixerCopyMode = "Transclude" | "Fork" | "Full";
 
+/** Source page HTML as it should be copied: without the guide-content block. */
+export const stripGuideContent = (rawHtml: string): string => {
+  // Entities stay as written: CXOne ends a tag at a raw `>`, even inside a
+  // quoted attribute. Fragment parse so there's no <html><head><body> wrapper.
+  const $ = cheerio.load(
+    rawHtml,
+    { xml: { xmlMode: false, decodeEntities: false } },
+    false,
+  );
+  $(".mt-guide-content").remove();
+  return $.root().html() ?? "";
+};
+
 const normalizeRemixerCopyMode = (
   copyModeState: string | undefined,
 ): RemixerCopyMode => {
@@ -1779,10 +1792,7 @@ const handleImportedPage = async (
           : Array.isArray(rawBody)
             ? String(rawBody[0] ?? "")
             : "";
-      // Fragment parse so we don't wrap the body in <html><head><body>.
-      const $ = cheerio.load(rawHtml, null, false);
-      $(".mt-guide-content").remove();
-      const sourceHtml = $.root().html() ?? $.html() ?? "";
+      const sourceHtml = stripGuideContent(rawHtml);
       // Copied content belongs to this book, so citations whose key means a
       // different reference here are renamed to the imported one's key.
       const cleanedRawHtml = rewriteCitationKeys(
