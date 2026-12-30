@@ -2970,6 +2970,7 @@ async function runPressbooksImportJob(params: PressbooksImportJobParams) {
           auth,
           headers,
           publicURL: pbBookURL,
+          projectID,
         });
       } finally {
         await deletePulledBook(pulled.id).catch((err) =>
@@ -2978,7 +2979,7 @@ async function runPressbooksImportJob(params: PressbooksImportJobParams) {
       }
     } else {
       const scraper = new PressBookScraper(pbBookURL, library, title);
-      result = await scraper.publishBook({ log });
+      result = await scraper.publishBook({ log, projectID });
     }
 
     await appendPressbooksJobMessages(jobID, [

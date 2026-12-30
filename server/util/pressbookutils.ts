@@ -1,3 +1,4 @@
+import { pacedFetch, rethrowIfBlocked } from "./pressbooks-fetch.js";
 import logger, { childLogger } from "../logger.js";
 import {
   addPageProperty,
@@ -14,6 +15,8 @@ import { sanitizeToHtmlText } from "./sanitize-text.js";
 import * as cheerio from "cheerio";
 import GlossaryService from "../api/services/glossary-service.js";
 const pressbookLog = childLogger("pressbook-scraper");
+
+const isClientError = (err: any) => err?.status >= 400 && err?.status < 500;
 
 const defaultImagesURL = "https://cdn.libretexts.net/DefaultImages";
 
@@ -364,6 +367,8 @@ export interface PublishOptions {
    * so the clone's URL never ends up in Conductor or CXOne.
    */
   publicURL?: string;
+  /** Added to the book's path so same-title books, and retries, don't collide. */
+  projectID?: string;
 }
 
 export interface PublishResult {
@@ -480,15 +485,37 @@ export class PressBookScraper {
         "Basic " +
         Buffer.from(`${auth.username}:${auth.password}`).toString("base64");
     }
-    const res = await fetch(url, {
-      headers,
-      signal: AbortSignal.timeout(30_000),
-    });
+    const res = await this.fetchSource(url, headers);
     if (!res.ok)
-      throw new Error(
-        `HTTP ${res.status}-${res.statusText}-${res.body} for ${url}`,
+      throw Object.assign(
+        new Error(`HTTP ${res.status} ${res.statusText} for ${url}`),
+        { status: res.status },
       );
     return res.json();
+  }
+
+  /** For content the book cannot go without. Retries anything but a 4xx, which is a final answer. */
+  private async getContentJson(
+    url: string,
+    auth?: { username: string; password: string },
+  ): Promise<any> {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await this.getJson(url, auth);
+      } catch (err) {
+        rethrowIfBlocked(err);
+        if (isClientError(err) || attempt >= 3) throw err;
+        pressbookLog.warn({ err, attempt }, "Failed to fetch content; retrying");
+        await sleep(attempt * 15_000);
+      }
+    }
+  }
+
+  /** Third-party sites are paced. Our own pulled-through clone is not. */
+  private fetchSource(url: string, headers?: Record<string, string>): Promise<Response> {
+    return this.publicURL === this.pbBookURL
+      ? pacedFetch(url, headers)
+      : fetch(url, { headers, signal: AbortSignal.timeout(30_000) });
   }
 
   /** Map a URL inside the (possibly cloned) source book onto the public book URL. */
@@ -754,7 +781,8 @@ export class PressBookScraper {
             : undefined;
         if (name) authorNameById.set(authorId, name);
         return name;
-      } catch {
+      } catch (err) {
+        rethrowIfBlocked(err);
         return undefined;
       }
     };
@@ -767,7 +795,8 @@ export class PressBookScraper {
       let items: any[];
       try {
         items = await this.getJson(url, auth);
-      } catch {
+      } catch (err) {
+        rethrowIfBlocked(err);
         // 400 / 404 ("page out of bounds") means we have everything.
         break;
       }
@@ -850,11 +879,13 @@ export class PressBookScraper {
       const url = this.pbApi(encodePbURL) + "/metadata";
       metadata = await this.getJson(url, auth);
     } catch (e) {
+      rethrowIfBlocked(e);
       logger.error({ err: e }, "Error fetching metadata from Pressbooks");
       try {
         const url = encodePbURL + "/wp-json/";
         metadata = await this.getJson(url, auth);
       } catch (e) {
+        rethrowIfBlocked(e);
         throw new Error("Error fetching metadata from Pressbooks");
       }
     }
@@ -862,7 +893,8 @@ export class PressBookScraper {
     try {
       const v2Url = this.pbApi(encodePbURL) + "/metadata";
       metadataV2 = await this.getJson(v2Url, auth);
-    } catch {
+    } catch (err) {
+      rethrowIfBlocked(err);
       throw new Error(conductorErrors.err8);
     }
 
@@ -874,7 +906,8 @@ export class PressBookScraper {
         this.pbApi(encodePbURL) + "/toc",
         auth,
       )) as TocShape;
-    } catch {
+    } catch (err) {
+      rethrowIfBlocked(err);
       throw new Error(conductorErrors.err8);
     }
 
@@ -886,7 +919,11 @@ export class PressBookScraper {
       new URL(encodePbURL).pathname.replace(/^\/|\/$/g, "") ||
       "pressbooks_book";
 
-    const [bookPath, bookURL] = generateBookPathAndURL(this.subdomain, title);
+    const [bookPath, bookURL] = generateBookPathAndURL(
+      this.subdomain,
+      title,
+      options.projectID,
+    );
     result.path = bookPath;
     result.url = bookURL;
     log(`[*] bookPath: ${bookPath}`);
@@ -992,7 +1029,7 @@ export class PressBookScraper {
       addPageProperty(this.subdomain, bookPath, "SubPageListing", "simple"),
     ]);
 
-    const imageRes = await fetch(
+    const imageRes = await this.fetchSource(
       result.thumbnail || `${defaultImagesURL}/default.png`,
     );
     await CXOneFetch({
@@ -1438,7 +1475,7 @@ export class PressBookScraper {
     try {
       logger.info(`[*] id: ${id}`);
       const url = `${this.pbApi(bookUrl)}/${postType}/${id}?_embed=1`;
-      const item = await this.getJson(url, auth);
+      const item = await this.getContentJson(url, auth);
       const html: string = this.pickLargestSrcsetImage(
         this.convertLatexShortcodes(item.content?.rendered ?? ""),
       );
@@ -1453,8 +1490,11 @@ export class PressBookScraper {
       const license = this.resolveLicense(item.license);
       return { html, license };
     } catch (err) {
-      pressbookLog.warn({ err, postType, id }, "Failed to fetch content");
-      return { html: "" };
+      rethrowIfBlocked(err);
+      // Fatal: returning no content would publish a blank page in a book marked as imported.
+      throw new Error(
+        `Could not download ${postType} ${id} from the source. Import stopped. ${(err as Error).message}`,
+      );
     }
   }
 
@@ -1482,6 +1522,7 @@ export class PressBookScraper {
     try {
       terms = await this.getJson(url, auth);
     } catch (err) {
+      rethrowIfBlocked(err);
       pressbookLog.warn(`Failed to fetch license taxonomy: ${(err as Error).message}`);
       return;
     }
@@ -2057,7 +2098,8 @@ export class PressBookScraper {
     let metadata: any;
     try {
       metadata = await this.getJson(url, auth);
-    } catch {
+    } catch (err) {
+      rethrowIfBlocked(err);
       return [];
     }
     return this.extractAuthorTagsFromNodeMetadata(metadata);
@@ -2295,8 +2337,9 @@ export class PressBookScraper {
         `&_fields=id,slug,title,menu_order,status,content`;
       let items: any[];
       try {
-        items = await this.getJson(url, auth);
-      } catch {
+        items = await this.getContentJson(url, auth);
+      } catch (err) {
+        if (!isClientError(err)) throw err;
         // A 400 / 404 ("page out of bounds") means we have everything.
         flag = false;
         break;
