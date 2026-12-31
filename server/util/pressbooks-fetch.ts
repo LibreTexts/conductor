@@ -6,6 +6,7 @@
  * passes `res.ok`. This keeps us under that limit, and waits when we are told to slow down.
  */
 import { childLogger } from "../logger.js";
+import { safeFetch } from "./safe-fetch.js";
 
 const log = childLogger("pressbooks-fetch");
 
@@ -41,7 +42,7 @@ export async function pacedFetch(
     nextTurn = turn + DELAY_MS;
     await sleep(turn - now);
 
-    const res = await fetch(url, { headers, signal: AbortSignal.timeout(30_000) });
+    const res = await safeFetch(url, headers);
     // The second header is Cloudflare's challenge, sent with a 403 by sites such as opentextbc.ca.
     const blocked = res.status === 429 || res.headers.has("x-amzn-waf-action") || res.headers.has("cf-mitigated");
     if (!blocked) return res;

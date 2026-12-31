@@ -1,4 +1,5 @@
 import { pacedFetch, rethrowIfBlocked } from "./pressbooks-fetch.js";
+import { safeFetch } from "./safe-fetch.js";
 import logger, { childLogger } from "../logger.js";
 import {
   addPageProperty,
@@ -515,7 +516,7 @@ export class PressBookScraper {
   private fetchSource(url: string, headers?: Record<string, string>): Promise<Response> {
     return this.publicURL === this.pbBookURL
       ? pacedFetch(url, headers)
-      : fetch(url, { headers, signal: AbortSignal.timeout(30_000) });
+      : safeFetch(url, headers);
   }
 
   /** Map a URL inside the (possibly cloned) source book onto the public book URL. */

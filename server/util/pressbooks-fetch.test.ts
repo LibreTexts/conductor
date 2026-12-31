@@ -1,10 +1,18 @@
 import test, { afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
+import axios from "axios";
 import { pacedFetch, rethrowIfBlocked, SourceBlockedError } from "./pressbooks-fetch.js";
 
 const URL_ = "https://example.pressbooks.pub/book/wp-json/pressbooks/v2/toc";
 const ok = () => new Response("{}", { status: 200 });
 const challenge = () => new Response(null, { status: 202, headers: { "x-amzn-waf-action": "challenge" } });
+
+/** Answers requests with these responses, in the shape axios returns. */
+const mockHttp = (reply: () => Response) =>
+  mock.method(axios, "request", async () => {
+    const res = reply();
+    return { status: res.status, statusText: res.statusText, headers: Object.fromEntries(res.headers), data: await res.arrayBuffer() };
+  });
 
 /** Fake time, so sleeping moves the clock instead of waiting. */
 function setup(responses: (() => Response)[]) {
@@ -12,7 +20,7 @@ function setup(responses: (() => Response)[]) {
   let now = Date.now() + 86_400_000 * ++setups;
   mock.method(Date, "now", () => now);
   const sentAt: number[] = [];
-  mock.method(globalThis, "fetch", async () => {
+  mockHttp(() => {
     sentAt.push(Date.now());
     return (responses.shift() ?? ok)();
   });
@@ -59,7 +67,7 @@ const scraperFor = async () => {
 
 test("a chapter that cannot be downloaded stops the import", async () => {
   const scraper = await scraperFor();
-  const calls = mock.method(globalThis, "fetch", async () => new Response("", { status: 404 }));
+  const calls = mockHttp(() => new Response("", { status: 404 }));
   await assert.rejects(scraper.fetchNodeContent("https://clone.example.org/book", "chapters", 7), /Could not download chapters 7/);
   assert.equal(calls.mock.callCount(), 1);
   // On a list, a 4xx means there are no more pages.
@@ -69,7 +77,7 @@ test("a chapter that cannot be downloaded stops the import", async () => {
 test("a chapter is retried after a server error", async () => {
   const scraper = await scraperFor();
   const replies = [new Response("", { status: 502 }), Response.json({ content: { rendered: "<p>Hi</p>" } })];
-  mock.method(globalThis, "fetch", async () => replies.shift());
+  mockHttp(() => replies.shift()!);
   mock.method(globalThis, "setTimeout", (fn: () => void) => { setImmediate(fn); return 0; });
   assert.equal((await scraper.fetchNodeContent("https://clone.example.org/book", "chapters", 7)).html, "<p>Hi</p>");
 });
