@@ -2,6 +2,7 @@ import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import dns from "node:dns";
+import { gzipSync } from "node:zlib";
 import { BlockList, type AddressInfo } from "node:net";
 import axios from "axios";
 import { isPublicIP, safeFetch } from "./safe-fetch.js";
@@ -74,4 +75,14 @@ test("a real redirect to a private address is refused", async (t) => {
     mock.restoreAll();
   }
   assert.equal(hits, 0);
+});
+
+test("a small compressed response cannot expand without limit", async (t) => {
+  const bomb = gzipSync(Buffer.alloc(101 * 1024 * 1024));
+  const server = http.createServer((_req, res) => { res.writeHead(200, { "content-encoding": "gzip" }).end(bomb); });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => { mock.restoreAll(); server.close(); });
+  assert.ok(bomb.length < 1024 * 1024);
+  mock.method(BlockList.prototype, "check", () => false); // treat the test server as public
+  await assert.rejects(safeFetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`), /maxContentLength/);
 });
