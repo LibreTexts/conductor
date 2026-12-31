@@ -2340,8 +2340,9 @@ export class PressBookScraper {
       try {
         items = await this.getContentJson(url, auth);
       } catch (err) {
-        if (!isClientError(err)) throw err;
-        // A 400 / 404 ("page out of bounds") means we have everything.
+        // 400 is "page out of bounds" and 404 is a type the site doesn't have. Anything else,
+        // such as a 403, would silently cut the book short.
+        if (![400, 404].includes((err as any)?.status)) throw err;
         flag = false;
         break;
       }

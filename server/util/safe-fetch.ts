@@ -27,6 +27,9 @@ export function isPublicIP(ip: string): boolean {
   return isIP(ip) === 6 && globalV6.check(ip, "ipv6") && !tunnelV6.check(ip, "ipv6");
 }
 
+// Far above any real chapter list or cover image. axios counts bytes after decompression.
+const MAX_BYTES = 100 * 1024 * 1024;
+
 const refuse = (host: string) => new Error(`Refusing to connect to ${host}: not a public address`);
 
 /** Node skips `lookup` when the host is already an IP, so those need their own check. */
@@ -59,6 +62,7 @@ export async function safeFetch(url: string, headers: Record<string, string> = {
     httpsAgent,
     proxy: false, // a proxy would connect for us and skip the address check
     maxRedirects: 5,
+    maxContentLength: MAX_BYTES,
     beforeRedirect: (options) => assertNotPrivateIP(options.hostname),
     responseType: "arraybuffer",
     signal: AbortSignal.timeout(30_000),
