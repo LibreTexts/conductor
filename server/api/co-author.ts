@@ -194,9 +194,8 @@ async function batchGenerateAIMetadata(
         const user = await User.findOne({ uuid: { $eq: req.user.decoded.uuid } }).orFail();
         if (!user || !user.email) return conductor400Err(res);
 
-        // Check if the user has access to the page and it actually exists in book's TOC.
-        const bookService = new BookService({ bookID: `${coverPageLibrary}-${coverPageID}` });
-        const canAccess = await bookService.canAccessPage(req.user.decoded.uuid, coverPageID);
+        const bookService = new BookService({ bookID: req.params.bookID });
+        const canAccess = await bookService.canAuthor(project, user, [coverPageID]);
         if (!canAccess) {
             return res.status(403).send({
                 err: true,
@@ -310,9 +309,9 @@ async function batchUpdateBookMetadata(
             });
         }
         
-        // Check if the user has access to the page and it actually exists in book's TOC.
-        const bookService = new BookService({ bookID: `${coverPageLibrary}-${coverPageID}` });
-        const canAccess = await bookService.canAccessPage(req.user.decoded.uuid, coverPageID);
+        // Validate every submitted page before creating a job or opening the event stream.
+        const bookService = new BookService({ bookID: req.params.bookID });
+        const canAccess = await bookService.canAuthor(project, user, newPageData.map((page) => page.id));
         if (!canAccess) {
             return res.status(403).send({
                 err: true,

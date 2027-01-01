@@ -20,9 +20,10 @@ import Book, { BookInterface } from "../../models/book";
 import { BookTOC } from "../../models/booktoc.js";
 import { encodeXML } from "entities";
 import Project from "../../models/project";
-import projectsAPI from "../projects";
+import type { ProjectPermissionShape } from "./project-context.js";
+import { checkProjectMemberPermission } from "../../util/project-permissions.js";
 import NodeCache from "node-cache";
-import User from "../../models/user";
+import User, { type UserInterface } from "../../models/user.js";
 import { assembleUrl } from "../../util/helpers";
 import axios, { AxiosError } from "axios";
 import CXOne from "../../util/CXOne";
@@ -362,37 +363,43 @@ export default class BookService {
   }
 
 
+  /**
+   * A project can be linked by URL. Its team alone cannot grant library access.
+   * Use the stored project and caller on each request, before reading even a
+   * cached restricted TOC. For page edits, validate the whole batch before writing.
+   */
+  async canAuthor(
+    project: ProjectPermissionShape,
+    user: Pick<UserInterface, "uuid" | "centralID" | "roles">,
+    pageIDs: readonly string[] = [],
+  ): Promise<boolean> {
+    if (
+      project.libreLibrary !== this.library ||
+      project.libreCoverID !== this.coverID ||
+      !user.centralID ||
+      !checkProjectMemberPermission(project, user)
+    ) return false;
+
+    const access = await new LibraryService().checkLibraryAccess(this.library, [
+      { uuid: user.uuid, centralID: user.centralID },
+    ]);
+    if (!access?.some(({ id, hasAccess }) => id === user.uuid && hasAccess === true)) {
+      return false;
+    }
+
+    if (!pageIDs.length) return true;
+    const inBook = new Set(await this.getBookPageIDs({ includeRestricted: true, cache: false }));
+    return pageIDs.every((id) => inBook.has(id));
+  }
+
   async canAccessPage(userID: string, pageID: string | number): Promise<boolean> {
     try {
-      const project = await Project.findOne({
-        libreLibrary: this._library,
-        libreCoverID: this._coverID,
-      });
-
-      if (!project) {
-        return false;
-      }
-
-      // Todo: move the user lookup and permission check into a single function in projectsAPI for cleanliness.
-      const user = await User.findOne({ uuid: { $eq: userID } });
-      if (!user) {
-        return false;
-      }
-      const canAccessProject = projectsAPI.checkProjectMemberPermission(project, user);
-
-      // If the user can't access the project in general, they can't access the page. Fail-fast.
-      if (!canAccessProject) {
-        return false;
-      }
-
-      // Load all page ID's from the book's TOC and check if the requested pageID is in that list.
-      // This is an authorization gate, so it reads the unfiltered listing: filtering here would
-      // deny the project's own members access to their book's hidden pages.
-      const toc = await this.getBookPageIDs({
-        includeRestricted: true,
-        cache: false,
-      });
-      return toc.includes(pageID.toString());
+      const [project, user] = await Promise.all([
+        Project.findOne({ libreLibrary: this.library, libreCoverID: this.coverID }).lean(),
+        User.findOne({ uuid: { $eq: userID } }).lean(),
+      ]);
+      if (!project || !user) return false;
+      return await this.canAuthor(project, user, [pageID.toString()]);
     } catch (err) {
       logger.error({ err }, "canAccessPage failed");
       return false;

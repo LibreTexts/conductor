@@ -2177,23 +2177,12 @@ async function getLicenseReport(
   }
 }
 
-/**
- * Asserts the caller is on the team of the Conductor project behind a book.
- *
- * The routes that read or write a book's page internals previously ran only
- * `verifyRequest`, which any Conductor account passes. They are author tooling
- * and need the unfiltered page listing, so the gate has to actually check
- * membership before they can be handed one. Mirrors `projectsAPI.getProjectToc`.
- *
- * @param bookID - A `library-coverID` Book ID.
- * @param userUUID - The requesting user's UUID.
- * @returns `null` when the caller may proceed, otherwise the error response to
- * send back.
- */
-async function denyUnlessProjectMember(
+/** Resolve the linked book and authorize the requested metadata operation. */
+async function getBookForAuthoring(
   bookID: string,
   userUUID: string,
-): Promise<{ status: number; errMsg: string } | null> {
+  pageIDs?: string[],
+): Promise<BookService | { status: number; errMsg: string }> {
   const [library, coverID] = getLibraryAndPageFromBookID(bookID);
   if (!library || !coverID) {
     return { status: 400, errMsg: conductorErrors.err1 };
@@ -2211,11 +2200,12 @@ async function denyUnlessProjectMember(
     return { status: 404, errMsg: conductorErrors.err11 };
   }
 
-  if (!projectsAPI.checkProjectMemberPermission(project, user)) {
+  const bookService = new BookService({ bookID });
+  if (!(await bookService.canAuthor(project, user, pageIDs))) {
     return { status: 403, errMsg: conductorErrors.err8 };
   }
 
-  return null;
+  return bookService;
 }
 
 async function getBookPagesDetails(
@@ -2225,17 +2215,12 @@ async function getBookPagesDetails(
   try {
     const { bookID } = req.params;
 
-    const denied = await denyUnlessProjectMember(
-      bookID,
-      req.user.decoded.uuid,
-    );
-    if (denied) {
-      return res.status(denied.status).send({ err: true, errMsg: denied.errMsg });
+    const bookService = await getBookForAuthoring(bookID, req.user.decoded.uuid);
+    if ("errMsg" in bookService) {
+      return res.status(bookService.status).send({ err: true, errMsg: bookService.errMsg });
     }
 
-    const bookService = new BookService({ bookID });
-    // Author tooling behind the membership check above: the page-tag manager has
-    // to show hidden pages, or they can never be retagged.
+    // Authors need to see hidden pages to retag them.
     const toc = await bookService.getBookTOCNew({ includeRestricted: true });
 
     const [overviews, tags] = await Promise.all([
@@ -2285,11 +2270,8 @@ async function getPageDetail(
     const { coverPageID } = req.query;
 
     const bookService = new BookService({ bookID: coverPageID });
-    const [_, pageID] = getLibraryAndPageFromBookID(fullPageID);
-
-    // Check if the user has access to the page (always true for superadmins, assuming page is actually in book TOC)
-    const canAccess = await bookService.canAccessPage(req.user.decoded.uuid, pageID);
-    if (!canAccess) {
+    const [library, pageID] = getLibraryAndPageFromBookID(fullPageID);
+    if (library !== bookService.library || !(await bookService.canAccessPage(req.user.decoded.uuid, pageID))) {
       return res.status(403).send({
         err: true,
         errMsg: conductorErrors.err8,
@@ -2323,13 +2305,12 @@ async function updatePageDetails(
   res: Response,
 ) {
   try {
-    const { pageID } = req.params;
+    const [library, pageID] = getLibraryAndPageFromBookID(req.params.pageID);
     const { coverPageID } = req.query;
     const { summary, tags } = req.body;
 
     const bookService = new BookService({ bookID: coverPageID });
-    const canAccess = await bookService.canAccessPage(req.user.decoded.uuid, pageID);
-    if (!canAccess) {
+    if (library !== bookService.library || !(await bookService.canAccessPage(req.user.decoded.uuid, pageID))) {
       return res.status(403).send({
         err: true,
         errMsg: conductorErrors.err8,
@@ -2385,16 +2366,14 @@ async function bulkUpdatePageTags(
     const { bookID } = req.params;
     const { pages } = req.body;
 
-    // Writes tags to the book's pages, so it cannot be looser than the read.
-    const denied = await denyUnlessProjectMember(
+    const bookService = await getBookForAuthoring(
       bookID,
       req.user.decoded.uuid,
+      pages.map((page) => page.id),
     );
-    if (denied) {
-      return res.status(denied.status).send({ err: true, errMsg: denied.errMsg });
+    if ("errMsg" in bookService) {
+      return res.status(bookService.status).send({ err: true, errMsg: bookService.errMsg });
     }
-
-    const bookService = new BookService({ bookID });
 
     const updatePromises = [];
     for (let i = 0; i < pages.length; i++) {
