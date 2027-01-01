@@ -1226,7 +1226,7 @@ router
 
 router
   .route("/activities/subjects")
-  .get(authAPI.verifyRequest, activityAuthoringAPI.listActivitySubjects);
+  .get(authAPI.verifyRequest, authAPI.getUserAttributes, activityAuthoringAPI.listActivitySubjects);
 
 router
   .route("/activities/:activityID/authoring")
