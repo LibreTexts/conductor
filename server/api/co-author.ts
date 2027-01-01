@@ -635,7 +635,7 @@ async function _runBulkUpdateJob(
                 // The page can move or the caller can lose access during a long-running job.
                 if (!(await bookService.canAccessPage(ranBy, page.id, projectID))) {
                     const message = `Batch stopped because access to page ${page.id} could not be verified. Earlier updates have been saved.`;
-                    logger.warn({ jobID, projectID, bookID, userID: ranBy, pageID: page.id }, message);
+                    logger.warn({ jobID, projectID, bookID, pageID: page.id }, message);
                     logStream.sendAndLog(message);
                     await logStream.close();
                     await _updateBatchUpdateJob(projectID, jobID, {

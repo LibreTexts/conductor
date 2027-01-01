@@ -394,7 +394,7 @@ export default class BookService {
 
     // Keep the public denial generic. Log enough context to track repeated cross-book requests.
     logger.warn({
-      projectID: project.projectID, bookID: this.bookID, userID: user.uuid, deniedIndex,
+      projectID: project.projectID, bookID: this.bookID, deniedIndex,
     }, "Rejected page outside the authorized book");
     return false;
   }
