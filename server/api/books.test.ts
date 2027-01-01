@@ -167,13 +167,35 @@ describe("book authoring permissions", () => {
     assert.equal(write.mock.callCount(), 0);
   });
 
+  it("rejects non-string lookup values before querying for a project", async (t) => {
+    const { findProject } = fixture(t);
+    const service = new BookService({ bookID: "chem-123" });
+    // Runtime callers can supply values outside the TypeScript signature.
+    for (const invalid of [null, {}, [project.projectID], 123, ""]) {
+      assert.equal(await service.canAccessPage(user.uuid, page.id, invalid as unknown as string), false);
+    }
+    assert.equal(findProject.mock.callCount(), 0);
+  });
+
+  it("uses exact book identifiers when no project ID is provided", async (t) => {
+    const { findProject } = fixture(t);
+    const service = new BookService({ bookID: "chem-123" });
+    assert.equal(await service.canAccessPage(user.uuid, page.id), true);
+    assert.deepEqual(findProject.mock.calls[0].arguments[0], {
+      libreLibrary: { $eq: "chem" },
+      libreCoverID: { $eq: "123" },
+    });
+  });
+
   it("rechecks the original project, caller and page before a metadata write", async (t) => {
     const { statuses, findProject, access, toc, write, notify } = jobFixture(t);
     const edit = { ...page, summary: "New summary" };
     await request(coAuthor.batchUpdateBookMetadata, { pages: [edit] });
     assert.deepEqual(statuses, ["running", "completed"]);
     assert.deepEqual(findProject.mock.calls[1].arguments[0], {
-      projectID: project.projectID, libreLibrary: "chem", libreCoverID: "123",
+      projectID: { $eq: project.projectID },
+      libreLibrary: { $eq: "chem" },
+      libreCoverID: { $eq: "123" },
     });
     assert.equal(access.mock.callCount(), 2);
     assert.deepEqual(toc.mock.calls[1].arguments, [{ includeRestricted: true, cache: false }]);

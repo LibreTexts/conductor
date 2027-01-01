@@ -401,13 +401,21 @@ export default class BookService {
 
   async canAccessPage(userID: string, pageID: string | number, projectID?: string): Promise<boolean> {
     try {
+      const { library, coverID } = this;
+      if (
+        typeof library !== "string" || !library ||
+        typeof coverID !== "string" || !coverID ||
+        typeof userID !== "string" || !userID ||
+        (projectID !== undefined && (typeof projectID !== "string" || !projectID))
+      ) return false;
+
       const [project, user] = await Promise.all([
         // A running job must still belong to the project that authorized it, even if
         // another project has since been linked to the same book.
         Project.findOne({
-          libreLibrary: this.library,
-          libreCoverID: this.coverID,
-          ...(projectID !== undefined && { projectID }),
+          libreLibrary: { $eq: library },
+          libreCoverID: { $eq: coverID },
+          ...(projectID !== undefined && { projectID: { $eq: projectID } }),
         }).lean(),
         User.findOne({ uuid: { $eq: userID } }).lean(),
       ]);
