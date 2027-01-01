@@ -228,17 +228,23 @@ export const batchGenerateAIMetadataSchema = z.object({
     ),
 });
 
-// For user-defined metadata
-export const batchUpdateBookMetadataSchema = z.object({
-  params: z.object({
-    bookID: z.string().refine(checkBookIDFormat, {
-      message: conductorErrors.err1,
-    }),
-  }),
+// Compare the same canonical ID against the TOC that CXOne will receive as a number.
+const batchPageID = z.string()
+  .regex(/^[1-9]\d*$/, "Expected a positive numeric page ID.")
+  .refine((id) => Number.isSafeInteger(Number(id)), "Invalid page ID.");
+
+function batchPages<T extends z.ZodType<{ id: string }>>(page: T) {
+  return z.array(page).min(1).refine(
+    (pages) => new Set(pages.map(({ id }) => id)).size === pages.length,
+    "Duplicate page IDs are not allowed.",
+  );
+}
+
+export const batchUpdateBookMetadataSchema = getWithBookIDParamSchema.extend({
   body: z.object({
-    pages: z.array(
+    pages: batchPages(
       z.object({
-        id: z.string(),
+        id: batchPageID,
         summary: z.string().max(550).optional(), // Technically anything past 500 is truncated by MindTouch, but allow for some buffer
         tags: z.array(z.string().max(255)).max(100).optional(),
       }),
@@ -246,21 +252,12 @@ export const batchUpdateBookMetadataSchema = z.object({
   }),
 });
 
-const _ReducedPageSimpleWTagsSchema = z.array(
-  z.object({
-    id: z.string(),
-    tags: z.array(z.string()),
-  }),
-);
-
-export const bulkUpdatePageTagsSchema = z.object({
-  params: z.object({
-    bookID: z.string().refine(checkBookIDFormat, {
-      message: conductorErrors.err1,
-    }),
-  }),
+export const bulkUpdatePageTagsSchema = getWithBookIDParamSchema.extend({
   body: z.object({
-    pages: _ReducedPageSimpleWTagsSchema,
+    pages: batchPages(z.object({
+      id: batchPageID,
+      tags: z.array(z.string()),
+    })),
   }),
 });
 

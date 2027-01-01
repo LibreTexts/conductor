@@ -2375,32 +2375,17 @@ async function bulkUpdatePageTags(
       return res.status(bookService.status).send({ err: true, errMsg: bookService.errMsg });
     }
 
-    const updatePromises = [];
-    for (let i = 0; i < pages.length; i++) {
-      const promise = new Promise((resolve, reject) => {
-        setTimeout(async () => {
-          const page = pages[i];
-          const [error, success] = await bookService.updatePageDetails(
-            page.id,
-            undefined,
-            page.tags,
-          );
-          if (error) {
-            reject(error);
-          }
-          resolve({ error, success });
-        }, 1000);
-      });
-      updatePromises.push(promise);
-    }
-
-    const results = await Promise.allSettled(updatePromises);
-    const failed = results.filter((r) => r.status === "rejected").length;
-    const processed = results.filter((r) => r.status === "fulfilled").length;
+    // Start the writes together immediately after the whole batch passes authorization.
+    const results = await Promise.allSettled(
+      pages.map(({ id, tags }) => bookService.updatePageDetails(id, undefined, tags)),
+    );
+    const processed = results.filter(
+      (r) => r.status === "fulfilled" && r.value[0] === null && r.value[1],
+    ).length;
 
     return res.send({
       err: false,
-      failed,
+      failed: results.length - processed,
       processed,
     });
   } catch (err) {

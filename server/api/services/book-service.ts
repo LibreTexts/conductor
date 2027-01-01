@@ -389,13 +389,26 @@ export default class BookService {
 
     if (!pageIDs.length) return true;
     const inBook = new Set(await this.getBookPageIDs({ includeRestricted: true, cache: false }));
-    return pageIDs.every((id) => inBook.has(id));
+    const deniedIndex = pageIDs.findIndex((id) => !inBook.has(id));
+    if (deniedIndex === -1) return true;
+
+    // Keep the public denial generic. Log enough context to track repeated cross-book requests.
+    logger.warn({
+      projectID: project.projectID, bookID: this.bookID, userID: user.uuid, deniedIndex,
+    }, "Rejected page outside the authorized book");
+    return false;
   }
 
-  async canAccessPage(userID: string, pageID: string | number): Promise<boolean> {
+  async canAccessPage(userID: string, pageID: string | number, projectID?: string): Promise<boolean> {
     try {
       const [project, user] = await Promise.all([
-        Project.findOne({ libreLibrary: this.library, libreCoverID: this.coverID }).lean(),
+        // A running job must still belong to the project that authorized it, even if
+        // another project has since been linked to the same book.
+        Project.findOne({
+          libreLibrary: this.library,
+          libreCoverID: this.coverID,
+          ...(projectID !== undefined && { projectID }),
+        }).lean(),
         User.findOne({ uuid: { $eq: userID } }).lean(),
       ]);
       if (!project || !user) return false;
