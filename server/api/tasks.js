@@ -15,7 +15,42 @@ import { validateUUIDArray } from '../util/helpers.js';
 import projectsAPI from './projects.js';
 import mailAPI from './mail.js';
 import usersAPI from './users.js';
-import { get } from 'http';
+
+/**
+ * Resolve the entire set before a write. Missing and out-of-project IDs must
+ * produce the same response, even if the caller belongs to both projects.
+ */
+async function resolveTaskLinks(projectID, parent, dependencies = []) {
+    const ids = new Set(dependencies);
+    if (parent) ids.add(parent);
+    if (!ids.size) return [];
+
+    const matches = await Task.find({
+        projectID: { $eq: projectID },
+        taskID: { $in: [...ids] }
+    }, { taskID: 1, status: 1 }).lean();
+    const found = new Set(matches.map(task => task.taskID));
+    if (found.size !== ids.size) {
+        logger.warn({
+            event: 'task_link_rejected',
+            projectID,
+            requestedCount: ids.size,
+            matchedCount: found.size
+        }, "Rejected task link outside the project or to a missing task");
+        throw new Error('notfound');
+    }
+    if (parent && dependencies.includes(parent)) throw new Error('parentdep');
+    return matches.filter(task => task.taskID !== parent);
+}
+
+// A stored parent ID alone cannot authorize a change to a subtask.
+function taskFilter(task, includeSubtasks) {
+    const root = { _id: task._id };
+    return {
+        projectID: { $eq: task.projectID },
+        ...(includeSubtasks ? { $or: [root, { parent: { $eq: task.taskID } }] } : root)
+    };
+}
 
 /**
  * Creates a new Task within the specified Project using the values specified in the
@@ -26,48 +61,25 @@ import { get } from 'http';
  * @param {Object} res - the express.js response object.
  */
 const createTask = (req, res) => {
-    let newTaskData = {
+    const newTaskData = {
         orgID: process.env.ORG_ID,
-        projectID: req.body.projectID,
         taskID: b62(16),
         title: req.body.title,
         description: '',
         status: 'available',
         assignees: [],
-        parent: '',
-        dependencies: [],
+        parent: req.body.parent || '',
         createdBy: req.decoded.uuid
     };
-    let projectData = {};
     Project.findOne({
-        projectID: req.body.projectID
-    }).lean().then((project) => {
-        if (project) {
-            if (projectsAPI.checkProjectMemberPermission(project, req.user)) {
-                projectData = project;
-                if (req.body.hasOwnProperty('parent')) {
-                    return Task.findOne({
-                        taskID: req.body.parent
-                    }).lean();
-                } else {
-                    return {};
-                }
-            } else {
-                throw(new Error('unauth'));
-            }
-        } else {
-            throw(new Error('notfound'));
-        }
-    }).then((parentTaskRes) => {
-        if (parentTaskRes) {
-            newTaskData.parent = parentTaskRes.taskID;
-        } else if (!parentTaskRes && req.body.hasOwnProperty('parent')) {
-            throw(new Error('ptnotfound'));
-        }
+        projectID: { $eq: req.body.projectID }
+    }).lean().then(async (projectData) => {
+        if (!projectData) throw new Error('notfound');
+        if (!projectsAPI.checkProjectMemberPermission(projectData, req.user)) throw new Error('unauth');
+        newTaskData.projectID = projectData.projectID;
         if (req.body.hasOwnProperty('status')) newTaskData.status = req.body.status;
         if (req.body.hasOwnProperty('description')) newTaskData.description = req.body.description;
         if (req.body.hasOwnProperty('assignees')) newTaskData.assignees = req.body.assignees;
-        if (req.body.hasOwnProperty('dependencies')) newTaskData.dependencies = req.body.dependencies;
         if (req.body.hasOwnProperty('startDate')) newTaskData.startDate = req.body.startDate;
         if (req.body.hasOwnProperty('endDate')) newTaskData.endDate = req.body.endDate;
         if (newTaskData.startDate && newTaskData.endDate) {
@@ -93,42 +105,12 @@ const createTask = (req, res) => {
                 throw(new Error('assignees'));
             }
         }
-        if (newTaskData.dependencies.length > 0) {
-            // dependencies need to be resolved/sanitized
-            if (newTaskData.parent !== '') {
-                // a task can't be dependent on its own parent task (circular dependency)
-                let foundParent = newTaskData.dependencies.find((item) => item === newTaskData.parent);
-                if (foundParent !== undefined) throw(new Error('parentdep'));
-            }
-            return Task.aggregate([
-                {
-                    $match: {
-                        taskID: {
-                            $in: newTaskData.dependencies
-                        }
-                    }
-                }
-            ]);
-        } else {
-            return [];
+        const dependencies = await resolveTaskLinks(projectData.projectID, newTaskData.parent, req.body.dependencies);
+        if (newTaskData.status === 'completed' && dependencies.some(dep => dep.status !== 'completed')) {
+            throw new Error('depnotcompleted');
         }
-    }).then((dependencies) => {
-        if (newTaskData.dependencies.length > 0 && dependencies.length > 0) {
-            if (newTaskData.status === 'completed') {
-                // a task can't be marked completed until its dependencies are completed
-                let foundNotCompleted = dependencies.find((item) => item.status !== 'completed');
-                if (foundNotCompleted !== undefined) {
-                    throw(new Error('depnotcompleted'));
-                }
-            }
-            let depIDs = dependencies.map((item) => item.taskID).filter((item) => (item !== undefined && item !== null));
-            newTaskData.dependencies = depIDs;
-        } else if (newTaskData.dependencies.length > 0 && dependencies.length == 0) {
-            // dependencies were provided but none were found, empty the array
-            newTaskData.dependencies = [];
-        }
-        let newTask = new Task(newTaskData);
-        return newTask.save();
+        newTaskData.dependencies = dependencies.map(dep => dep.taskID);
+        return new Task(newTaskData).save();
     }).then((newDoc) => {
         if (newDoc) {
             return res.send({
@@ -143,7 +125,6 @@ const createTask = (req, res) => {
         var errMsg = conductorErrors.err6;
         if (err.message === 'notfound') errMsg = conductorErrors.err11;
         else if (err.message === 'unauth') errMsg = conductorErrors.err8;
-        else if (err.message === 'ptnotfound') errMsg = conductorErrors.err24;
         else if (err.message === 'createfail') errMsg = conductorErrors.err3;
         else if (err.message === 'assignees') errMsg = conductorErrors.err26;
         else if (err.message === 'parentdep') errMsg = conductorErrors.err27;
@@ -250,15 +231,10 @@ const batchCreateTask = (req, res) => {
  * @param {Object} res - the express.js response object.
  */
 const updateTask = (req, res) => {
-    let task;
-    let project;
-    let updateObj = {};
-    let updateDependencies = false;
+    const updateObj = {};
     let doUpdate = false;
     getTaskProjectAndCheckPermission(req.body.taskID, req.user)
-    .then(({ taskData, projectData }) => {
-        task = taskData;
-        project = projectData;
+    .then(async ({ taskData: task, projectData: project }) => {
         // build update object
         if (req.body.hasOwnProperty('title') && req.body.title !== task.title) {
             updateObj.title = req.body.title;
@@ -290,22 +266,12 @@ const updateTask = (req, res) => {
                 throw(new Error('dateorder'));
             }
         }
-        if (updateObj.status === 'completed') {
-            return Task.aggregate([
-                {
-                    $match: {
-                        parent: task.taskID
-                    }
-                }
-            ]);
-        } else return [];
-    }).then((subtasks) => {
-        // check that a task is not being marked completed before subtasks are complete
-        if (subtasks.length > 0) {
-            let foundNotCompleted = subtasks.find((item) => item.status !== 'completed');
-            if (foundNotCompleted !== undefined) {
-                throw(new Error('subnotcomplete'));
-            }
+        if (updateObj.status === 'completed' && await Task.exists({
+            projectID: { $eq: project.projectID },
+            parent: { $eq: task.taskID },
+            status: { $ne: 'completed' }
+        })) {
+            throw new Error('subnotcomplete');
         }
         // continue building update object
         if (req.body.hasOwnProperty('assignees') && Array.isArray(req.body.assignees)) {
@@ -322,59 +288,28 @@ const updateTask = (req, res) => {
                 throw(new Error('assignees'));
             }
         }
-        if (req.body.hasOwnProperty('dependencies') && Array.isArray(req.body.dependencies)) {
-            if (req.body.dependencies.length > 0) {
-                updateDependencies = true;
-                // dependencies need to be resolved/sanitized
-                if (task.parent !== '') {
-                    // a task can't be dependent on its own parent task (circular dependency)
-                    let foundParent = req.body.dependencies.find((item) => item === task.parent);
-                    if (foundParent !== undefined) throw(new Error('parentdep'));
-                }
-                // a task can't be dependent on itself (circular dependency)
-                let foundSelf = req.body.dependencies.find((item) => item === task.taskID);
-                if (foundSelf !== undefined) throw(new Error('selfdep'));
-                // lookup valid dependencies
-                return Task.aggregate([
-                    {
-                        $match: {
-                            taskID: {
-                                $in: req.body.dependencies
-                            }
-                        }
-                    }
-                ]);
-            } else if (req.body.dependencies.length === 0) {
-                updateDependencies = true;
+        if (Array.isArray(req.body.dependencies)) {
+            const dependencies = await resolveTaskLinks(project.projectID, null, req.body.dependencies);
+            if (req.body.dependencies.includes(task.parent)) throw new Error('parentdep');
+            if (req.body.dependencies.includes(task.taskID)) throw new Error('selfdep');
+            if ((updateObj.status ?? task.status) === 'completed' && dependencies.some(dep => dep.status !== 'completed')) {
+                throw new Error('depnotcompleted');
             }
-        }
-        return [];
-    }).then((dependencies) => {
-        if (updateDependencies) {
-            if (req.body.dependencies.length > 0 && dependencies.length > 0) {
-                let depIDs = dependencies.map((item) => item.taskID).filter((item) => (item !== undefined && item !== null));
-                updateObj.dependencies = depIDs;
-                if (task.status === 'completed' || updateObj.status === 'completed') {
-                    // a task can't be marked completed until its dependencies are completed
-                    let foundNotCompleted = dependencies.find((item) => item.status !== 'completed');
-                    if (foundNotCompleted !== undefined) {
-                        throw(new Error('depnotcompleted'));
-                    }
-                }
-            } else if (req.body.dependencies.length > 0 && dependencies.length === 0) {
-                // dependencies were provided but none were found, empty the array
-                updateObj.dependencies = [];
-            } else if (req.body.dependencies.length === 0) {
-                // dependencies were cleared
-                updateObj.dependencies = [];
+            updateObj.dependencies = dependencies.map(dep => dep.taskID);
+        } else if (updateObj.status === 'completed' && task.dependencies?.length) {
+            // Status-only edits must respect local dependencies, ignoring stale links.
+            if (await Task.exists({
+                projectID: { $eq: project.projectID },
+                taskID: { $in: task.dependencies },
+                status: { $ne: 'completed' }
+            })) {
+                throw new Error('depnotcompleted');
             }
         }
         // only send update op if there are changes to be saved
         if (Object.keys(updateObj).length > 0) {
             doUpdate = true;
-            return Task.updateOne({
-                taskID: { $eq: task.taskID }
-            }, updateObj);
+            return Task.updateOne(taskFilter(task, false), updateObj);
         } else return {};
     }).then((updateRes) => {
         if (!doUpdate || (doUpdate && updateRes.modifiedCount === 1)) {
@@ -414,34 +349,10 @@ const updateTask = (req, res) => {
  * @param {Object} res - the express.js response object.
  */
 const deleteTask = (req, res) => {
-    var task;
-    let tasksToDelete = [];
     getTaskProjectAndCheckPermission(req.body.taskID, req.user)
-    .then(({ taskData, projectData }) => {
-        task = taskData;
-        // find subtasks
-        return Task.aggregate([
-            {
-                $match: {
-                    parent: task.taskID
-                }
-            }
-        ]);
-    }).then((subtasks) => {
-        if (subtasks.length > 0) {
-            subtasks.forEach((item) => {
-                tasksToDelete.push(item.taskID);
-            });
-        }
-        tasksToDelete.push(task.taskID);
-        tasksToDelete = tasksToDelete.filter(item => (item !== undefined && item !== null));
-        return Task.deleteMany({
-            taskID: {
-                $in: tasksToDelete
-            }
-        });
-    }).then((deleteRes) => {
-        if (deleteRes.deletedCount === tasksToDelete.length) {
+    .then(({ taskData }) => Task.deleteMany(taskFilter(taskData, true)))
+    .then((deleteRes) => {
+        if (deleteRes.deletedCount > 0) {
             return res.send({
                 err: false,
                 msg: "Successfully deleted task and any subtasks."
@@ -464,6 +375,43 @@ const deleteTask = (req, res) => {
 
 
 /**
+ * Join on both the task reference and the owning project. Do not expose raw
+ * second-level parent/dependency IDs on a linked document.
+ */
+function lookupTask(localField, foreignField, as, projection = { _id: 0, __v: 0, parent: 0, dependencies: 0 }) {
+    return {
+        $lookup: {
+            from: 'tasks',
+            localField,
+            foreignField,
+            let: { project: '$projectID' },
+            pipeline: [
+                { $match: { $expr: { $eq: ['$projectID', '$$project'] } } },
+                { $project: projection }
+            ],
+            as
+        }
+    };
+}
+
+function subtaskStages(projectID) {
+    return [
+        {
+            $graphLookup: {
+                from: 'tasks',
+                startWith: '$taskID',
+                connectFromField: 'taskID',
+                connectToField: 'parent',
+                restrictSearchWithMatch: { projectID: { $eq: projectID } },
+                as: 'subtasks'
+            }
+        },
+        { $unwind: { path: '$subtasks', preserveNullAndEmptyArrays: true } },
+        lookupTask('subtasks.dependencies', 'taskID', 'subtasks.dependencies')
+    ];
+}
+
+/**
  * Retrieves information about the Task identified by the taskID in the request
  * query.
  * NOTE: This function should only be called AFTER the validation chain.
@@ -475,86 +423,12 @@ const getTask = (req, res) => {
     getTaskProjectAndCheckPermission(req.query.taskID, req.user)
     .then(({ taskData, projectData }) => {
         return Task.aggregate([
+            { $match: { _id: taskData._id, projectID: projectData.projectID } },
+            lookupTask('parent', 'taskID', 'parent'),
+            { $addFields: { parent: { $arrayElemAt: ['$parent', 0] } } },
+            lookupTask('dependencies', 'taskID', 'dependencies'),
+            lookupTask('taskID', 'dependencies', 'blocking'),
             {
-                $match: {
-                    taskID: req.query.taskID
-                }
-            }, {
-                // lookup parent
-                $lookup: {
-                    from: 'tasks',
-                    let: {
-                        parent: '$parent'
-                    },
-                    pipeline: [
-                        {
-                            $match: {
-                                $expr: {
-                                    $eq: ['$taskID', '$$parent']
-                                }
-                            }
-                        }, {
-                            $project: {
-                                _id: 0,
-                                __v: 0
-                            }
-                        }
-                    ],
-                    as: 'parent'
-                }
-            }, {
-                $addFields: {
-                    parent: {
-                        $arrayElemAt: ['$parent', 0]
-                    }
-                }
-            }, {
-                // lookup dependencies
-                $lookup: {
-                    from: 'tasks',
-                    let: {
-                        deps: '$dependencies'
-                    },
-                    pipeline: [
-                        {
-                            $match: {
-                                $expr: {
-                                    $in: ['$taskID', '$$deps']
-                                }
-                            }
-                        }, {
-                            $project: {
-                                _id: 0,
-                                __v: 0
-                            }
-                        }
-                    ],
-                    as: 'dependencies'
-                }
-            }, {
-                // lookup tasks being blocked
-                $lookup: {
-                    from: 'tasks',
-                    let: {
-                        taskID: '$taskID'
-                    },
-                    pipeline: [
-                        {
-                            $match: {
-                                $expr: {
-                                    $in: ['$$taskID', '$dependencies']
-                                }
-                            }
-                        }, {
-                            $project: {
-                                _id: 0,
-                                __v: 0
-                            }
-                        }
-                    ],
-                    as: 'blocking'
-                }
-            }, {
                 // lookup assignees
                 $lookup: {
                     from: 'users',
@@ -581,45 +455,9 @@ const getTask = (req, res) => {
                     ],
                     as: 'assignees'
                 }
-            }, {
-                // lookup subtasks
-                $graphLookup: {
-                    from: 'tasks',
-                    startWith: '$taskID',
-                    connectFromField: 'taskID',
-                    connectToField: 'parent',
-                    as: 'subtasks'
-                }
-            }, {
-                $unwind: {
-                    path: '$subtasks',
-                    preserveNullAndEmptyArrays: true
-                }
-            }, {
-                // lookup subtasks dependencies
-                $lookup: {
-                    from: 'tasks',
-                    let: {
-                        subDeps: '$subtasks.dependencies'
-                    },
-                    pipeline: [
-                        {
-                            $match: {
-                                $expr: {
-                                    $eq: [{ $type: '$$subDeps' }, 'array']
-                                }
-                            }
-                        }, {
-                            $match: {
-                                $expr: {
-                                    $in: ['$taskID', '$$subDeps']
-                                }
-                            }
-                        }
-                    ],
-                    as: 'subtasks.dependencies'
-                }
-            }, {
+            },
+            ...subtaskStages(projectData.projectID),
+            {
                 // lookup subtasks assignees
                 $lookup: {
                     from: 'users',
@@ -739,24 +577,17 @@ const getTask = (req, res) => {
  */
 const getProjectTasks = (req, res) => {
     Project.findOne({
-        projectID: req.query.projectID
+        projectID: { $eq: req.query.projectID }
     }).lean().then((project) => {
         if (project) {
             if (projectsAPI.checkProjectGeneralPermission(project, req.user)) {
                 return Task.aggregate([
+                    { $match: { projectID: project.projectID } },
+                    // Treat an orphan as a root in its own project, without exposing the stale ID.
+                    lookupTask('parent', 'taskID', '_parent', { _id: 0, taskID: 1 }),
+                    { $match: { '_parent.0': { $exists: false } } },
+                    { $set: { parent: '' } },
                     {
-                        $match: {
-                            $and: [
-                                {
-                                    projectID: req.query.projectID
-                                }, {
-                                    parent: {
-                                        $in: ['', null]
-                                    }
-                                }
-                            ]
-                        }
-                    }, {
                        // lookup assignees
                        $lookup: {
                            from: 'users',
@@ -783,65 +614,11 @@ const getProjectTasks = (req, res) => {
                            ],
                            as: 'assignees'
                        }
-                   }, {
-                       // lookup dependencies
-                        $graphLookup: {
-                            from: 'tasks',
-                            startWith: '$dependencies',
-                            connectFromField: 'dependencies',
-                            connectToField: 'taskID',
-                            as: 'dependencies',
-                            maxDepth: 0
-                        }
-                    }, {
-                        // lookup tasks being blocked
-                         $graphLookup: {
-                             from: 'tasks',
-                             startWith: '$taskID',
-                             connectFromField: 'taskID',
-                             connectToField: 'dependencies',
-                             as: 'blocking',
-                             maxDepth: 0
-                         }
-                     }, {
-                        // lookup subtasks
-                        $graphLookup: {
-                            from: 'tasks',
-                            startWith: '$taskID',
-                            connectFromField: 'taskID',
-                            connectToField: 'parent',
-                            as: 'subtasks'
-                        }
-                    }, {
-                        $unwind: {
-                            path: '$subtasks',
-                            preserveNullAndEmptyArrays: true
-                        }
-                    }, {
-                        // lookup subtasks dependencies
-                        $lookup: {
-                            from: 'tasks',
-                            let: {
-                                subDeps: '$subtasks.dependencies'
-                            },
-                            pipeline: [
-                                {
-                                    $match: {
-                                        $expr: {
-                                            $eq: [{ $type: '$$subDeps' }, 'array']
-                                        }
-                                    }
-                                }, {
-                                    $match: {
-                                        $expr: {
-                                            $in: ['$taskID', '$$subDeps']
-                                        }
-                                    }
-                                }
-                            ],
-                            as: 'subtasks.dependencies'
-                        }
-                    }, {
+                   },
+                   lookupTask('dependencies', 'taskID', 'dependencies'),
+                   lookupTask('taskID', 'dependencies', 'blocking'),
+                   ...subtaskStages(project.projectID),
+                   {
                        // lookup subtasks assignees
                        $lookup: {
                            from: 'users',
@@ -897,7 +674,6 @@ const getProjectTasks = (req, res) => {
                             status: { $first: '$status' },
                             assignees: { $first: '$assignees' },
                             parent: { $first: '$parent' },
-                            createdBy: { $first: '$createdBy' },
                             subtasks: { $push: '$subtasks' },
                             dependencies: { $first: '$dependencies' },
                             blocking: { $first: '$blocking' },
@@ -941,7 +717,6 @@ const getProjectTasks = (req, res) => {
             throw(new Error('notfound'));
         }
     }).then((tasks) => {
-        //console.log(tasks);
         return res.send({
             err: false,
             tasks: tasks
@@ -994,63 +769,18 @@ const getUserTasks = async (req, res) => {
                     projectID: { $in: projectIDs },
                     assignees: uuid
                 }
-            }, {
-                // look up each dependency's status so we can tell whether this
-                // task is actually blocked (a dependency isn't done yet) rather
-                // than just having dependencies listed at all
-                $lookup: {
-                    from: 'tasks',
-                    let: {
-                        deps: '$dependencies'
-                    },
-                    pipeline: [
-                        {
-                            $match: {
-                                $expr: {
-                                    $in: ['$taskID', '$$deps']
-                                }
-                            }
-                        }, {
-                            $project: {
-                                _id: 0,
-                                status: 1
-                            }
-                        }
-                    ],
-                    as: '_dependencyStatuses'
-                }
-            }, {
-                $addFields: {
-                    blocked: {
-                        $gt: [
-                            {
-                                $size: {
-                                    $filter: {
-                                        input: '$_dependencyStatuses',
-                                        as: 'dep',
-                                        cond: { $ne: ['$$dep.status', 'completed'] }
-                                    }
-                                }
-                            },
-                            0
-                        ]
-                    }
-                }
-            }, {
-                $project: {
-                    _id: 0,
-                    __v: 0,
-                    _dependencyStatuses: 0
-                }
-            }, {
-                $sort: {
-                    title: 1
-                }
-            }
+            },
+            lookupTask('parent', 'taskID', 'parent', { _id: 0, taskID: 1 }),
+            lookupTask('dependencies', 'taskID', 'dependencies', { _id: 0, taskID: 1, status: 1 }),
+            { $project: { _id: 0, __v: 0 } },
+            { $sort: { title: 1 } }
         ]);
 
         const tasksWithProject = tasks.map((task) => ({
             ...task,
+            parent: task.parent[0]?.taskID ?? '',
+            dependencies: task.dependencies.map(dep => dep.taskID),
+            blocked: task.dependencies.some(dep => dep.status !== 'completed'),
             project: {
                 projectID: task.projectID,
                 title: projectTitles.get(task.projectID) || 'Unknown Project'
@@ -1086,20 +816,8 @@ const addTaskAssignee = (req, res) => {
         project = projectData;
         let isValid = projectsAPI.checkProjectMemberPermission(project, req.body.assignee);
         if (isValid) {
-            let matchObj = {
-                taskID: task.taskID
-            };
-            if (req.body.hasOwnProperty('subtasks') && req.body.subtasks === true
-                && (!task.parent || task.parent === '')) {
-                // allow assigning to subtasks if requested & task is a parent
-                matchObj = {
-                    $or: [
-                        { taskID: task.taskID },
-                        { parent: task.taskID }
-                    ]
-                };
-            }
-            return Task.updateMany(matchObj, {
+            const match = taskFilter(task, req.body.subtasks === true && !task.parent);
+            return Task.updateMany(match, {
                 $addToSet: {
                     assignees: req.body.assignee
                 }
@@ -1159,22 +877,8 @@ const assignAllMembersToTask = async (req, res) => {
         req.user
       );
 
-      let matchObj = {
-        taskID: taskData.taskID,
-      };
-
-      if (
-        req.body.hasOwnProperty("subtasks") &&
-        req.body.subtasks === true &&
-        (!taskData.parent || taskData.parent === "")
-      ) {
-        // allow assigning to subtasks if requested & task is a parent
-        matchObj = {
-          $or: [{ taskID: taskData.taskID }, { parent: taskData.taskID }],
-        };
-      }
-
-      const updateRes = await Task.updateMany(matchObj, {
+      const match = taskFilter(taskData, req.body.subtasks === true && !taskData.parent);
+      const updateRes = await Task.updateMany(match, {
         $addToSet: {
           assignees: projectData.members,
         },
@@ -1227,20 +931,8 @@ const assignAllMembersToTask = async (req, res) => {
 const removeTaskAssignee = (req, res) => {
     getTaskProjectAndCheckPermission(req.body.taskID, req.user)
     .then(({ taskData: task, projectData }) => {
-        let matchObj = {
-            taskID: task.taskID
-        };
-        if (req.body.hasOwnProperty('subtasks') && req.body.subtasks === true
-            && (!task.parent || task.parent === '')) {
-            // allow removing from subtasks if requested & task is a parent
-            matchObj = {
-                $or: [
-                    { taskID: task.taskID },
-                    { parent: task.taskID }
-                ]
-            };
-        }
-        return Task.updateMany(matchObj, {
+        const match = taskFilter(task, req.body.subtasks === true && !task.parent);
+        return Task.updateMany(match, {
             $pull: {
                 assignees: req.body.assignee
             }
@@ -1348,8 +1040,8 @@ const validate = (method) => {
                 body('description', conductorErrors.err1).optional({ checkFalsy: true }).isString(),
                 body('status', conductorErrors.err1).optional({ checkFalsy: true }).isString().custom(validateStatus),
                 body('assignees', conductorErrors.err1).optional({ checkFalsy: true }).custom(validateUUIDArray),
-                body('parent', conductorErrors.err1).optional({ checkFalsy: true }).isString().isLength({ min: 16, max: 16 }),
-                body('dependencies', conductorErrors.err1).optional({ checkFalsy: true }).custom(validateTaskIDArray)
+                body('parent', conductorErrors.err1).optional().isString().isLength({ min: 16, max: 16 }),
+                body('dependencies', conductorErrors.err1).optional().custom(validateTaskIDArray)
             ]
         case 'batchCreateTask':
             return [
@@ -1367,7 +1059,7 @@ const validate = (method) => {
                 body('description', conductorErrors.err1).optional({ checkFalsy: true }).isString(),
                 body('status', conductorErrors.err1).optional({ checkFalsy: true }).isString().custom(validateStatus),
                 body('assignees', conductorErrors.err1).optional({ checkFalsy: true }).custom(validateUUIDArray),
-                body('dependencies', conductorErrors.err1).optional({ checkFalsy: true }).custom(validateTaskIDArray),
+                body('dependencies', conductorErrors.err1).optional().custom(validateTaskIDArray),
                 body('startDate', conductorErrors.err1).optional({ checkFalsy: true }).isDate({ format: 'YYYY-MM-DD', strictMode: true }),
                 body('endDate', conductorErrors.err1).optional({ checkFalsy: true }).isDate({ format: 'YYYY-MM-DD', strictMode: true })
             ]
