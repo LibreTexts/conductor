@@ -422,7 +422,8 @@ async function checkUsersApplicationAccess(
 
     return res.send({
       err: false,
-      accessResults,
+      // Library checks use centralID internally. Only expose the requested access flags.
+      accessResults: accessResults.map(({ id, hasAccess }) => ({ id, hasAccess })),
     });
   } catch (err) {
     logger.error({ err }, "checkUsersApplicationAccess failed");

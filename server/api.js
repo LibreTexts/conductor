@@ -345,6 +345,7 @@ router
     middleware.checkCentralIdentityConfig,
     authAPI.verifyRequest,
     authAPI.getUserAttributes,
+    authAPI.checkHasRoleMiddleware("libretexts", "superadmin"),
     middleware.validateZod(
       centralIdentityValidators.CheckUserApplicationAccessValidator
     ),
@@ -366,6 +367,7 @@ router
     middleware.checkCentralIdentityConfig,
     authAPI.verifyRequest,
     authAPI.getUserAttributes,
+    authAPI.checkHasRoleMiddleware("libretexts", "superadmin"),
     middleware.validateZod(
       centralIdentityValidators.CheckUsersApplicationAccessValidator
     ),
