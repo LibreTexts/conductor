@@ -29,7 +29,7 @@ import {
 } from "./validators/activities.js";
 import { ZodReqWithUser } from "../types";
 import { isProductionEnvironment } from "../util/adapt-integration.js";
-import { activityViewerRole, isActivityOwner } from "../util/activity-permissions.js";
+import { activityViewerRole, isActivityOwner, isActivityStaff } from "../util/activity-permissions.js";
 import { resolveClonedFrom } from "./activities.js";
 import {
   ADAPT_ID_SYNC_DEFAULT_LIMIT,
@@ -171,15 +171,27 @@ async function getActivityForEditing(
   }
 }
 
-/**
- * Subjects already in use, for the Subject field. Studio's subjects
- * vocabulary arrived with the migrated activities, so it is the list.
- */
-async function listActivitySubjects(_req: Request, res: Response) {
+/** Only listed public activities and the caller's accessible private activities contribute suggestions. */
+async function listActivitySubjects(req: ZodReqWithUser<{}>, res: Response) {
   try {
-    const subjects = (await Activity.distinct("subjects", { orgID: process.env.ORG_ID }))
+    const uuid = req.user.decoded.uuid;
+    if (!uuid) return conductorErr(res, 401, "err5");
+
+    const privateAccess = isActivityStaff(req.user)
+      ? {}
+      : { $or: [{ createdBy: uuid }, { collaborators: uuid }] };
+    const subjects = (await Activity.distinct("subjects", {
+      orgID: process.env.ORG_ID,
+      pendingFirstSave: { $ne: true },
+      $or: [
+        // Migrated activities without a listing flag default to listed.
+        { visibility: "public", includeInLibrary: { $ne: false } },
+        { visibility: "private", ...privateAccess },
+      ],
+    }))
       .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
       .sort((a, b) => a.localeCompare(b));
+    res.setHeader("Cache-Control", "private, no-store");
     return res.send({ err: false, subjects });
   } catch (err) {
     log.error({ err }, "listActivitySubjects failed");

@@ -21,7 +21,7 @@ const api = vi.hoisted(() => ({
   removeActivityCollaborator: vi.fn(),
 }));
 const notify = vi.hoisted(() => vi.fn());
-const config = vi.hoisted(() => ({ authoring: true, origin: "https://studio.example.test", verified: true }));
+const config = vi.hoisted(() => ({ authoring: true, origin: "https://studio.example.test", verified: true, uuid: "o" }));
 
 vi.mock("../../../api", () => ({ default: api }));
 vi.mock("../../../context/NotificationContext", () => ({ useNotifications: () => ({ addNotification: notify }) }));
@@ -33,7 +33,7 @@ vi.mock("../../../hooks/useClientConfig", () => ({
   }),
 }));
 vi.mock("../../../state/hooks", () => ({
-  useTypedSelector: (select: (state: any) => unknown) => select({ user: { uuid: "o", verifiedInstructor: config.verified } }),
+  useTypedSelector: (select: (state: any) => unknown) => select({ user: { uuid: config.uuid, verifiedInstructor: config.verified } }),
 }));
 vi.mock("usehooks-ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("usehooks-ts")>()),
@@ -41,8 +41,7 @@ vi.mock("usehooks-ts", async (importOriginal) => ({
 }));
 
 let location: { pathname: string } = { pathname: "" };
-function renderAt(path: string) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function renderAt(path: string, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   // StrictMode, as in src/index.tsx: it double-renders, which is what exposed
   // the form being emptied on load.
   return render(
@@ -78,6 +77,7 @@ beforeEach(() => {
   Object.values(api).forEach((f) => f.mockReset());
   notify.mockReset();
   config.authoring = true;
+  config.uuid = "o";
   config.origin = EDITOR;
   config.verified = true;
   api.getActivitySubjects.mockResolvedValue({ data: { subjects: ["Biology", "Chemistry"] } });
@@ -87,6 +87,20 @@ beforeEach(() => {
 });
 
 describe("Create H5P", () => {
+  it("does not reuse private subject suggestions when another user opens the editor", async () => {
+    const client = new QueryClient();
+    api.getActivitySubjects.mockResolvedValue({ data: { subjects: ["Private lab"] } });
+    const first = renderAt("/h5p/new", client);
+    await screen.findByRole("option", { name: "Private lab" });
+    first.unmount();
+
+    config.uuid = "second";
+    api.getActivitySubjects.mockResolvedValue({ data: { subjects: ["Biology"] } });
+    renderAt("/h5p/new", client);
+    expect(screen.queryByRole("option", { name: "Private lab" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("option", { name: "Biology" })).toBeInTheDocument();
+  });
+
   it("frames the new-activity editor and answers its ready with a token, only from the editor's origin", async () => {
     renderAt("/h5p/new");
     const { iframe, posted } = editorFrame();

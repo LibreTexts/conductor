@@ -295,6 +295,7 @@ const EditH5P = () => {
   const { clientConfig, loading: configLoading } = useClientConfig();
   const authoringEnabled = useH5PAuthoringEnabled();
   const canCreate = useCanCreateActivities();
+  const currentUserUUID = useTypedSelector((state) => state.user.uuid);
   const editorOrigin = clientConfig?.h5p_embed_origin ? clientConfig.h5p_embed_origin.replace(/\/+$/, "") : undefined;
 
   // Fixed for the life of the screen: the editor URL must not change under it.
@@ -314,9 +315,10 @@ const EditH5P = () => {
     retry: false,
   });
   const { data: subjects } = useQuery({
-    queryKey: ["activity-subjects"],
+    queryKey: ["activity-subjects", currentUserUUID],
     queryFn: async () => (await api.getActivitySubjects()).data.subjects,
-    staleTime: 10 * 60 * 1000,
+    enabled: !!currentUserUUID,
+    cacheTime: 0,
   });
 
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
@@ -388,7 +390,6 @@ const EditH5P = () => {
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
 
-  const currentUserUUID = useTypedSelector((state) => state.user.uuid);
   const role = data?.role ?? "owner";
   const people: ActivityPerson[] = data?.people ?? [];
   const licenseInfo = getActivityLicense(data?.activity.license);

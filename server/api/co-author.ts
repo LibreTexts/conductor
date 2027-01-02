@@ -2,8 +2,8 @@ import logger from "../logger.js";
 import { runAsBulk } from "../util/CXOne/gate.js";
 import { Request, Response } from "express";
 import { z } from "zod";
-import { _generatePageImagesAltTextResObj, PageFile, PageFileProperty, PageImagesRes, TableOfContents, ZodReqWithUser } from "../types";
-import { batchGenerateAIMetadataSchema, batchUpdateBookMetadataSchema, bulkUpdatePageTagsSchema, GeneratePageImagesAltTextSchema, getWithPageIDParamAndCoverPageIDSchema, updatePageDetailsSchema } from "./validators/book";
+import { _generatePageImagesAltTextResObj, PageFile, PageFileProperty, PageImagesRes, ZodReqWithUser } from "../types";
+import { batchGenerateAIMetadataSchema, batchUpdateBookMetadataSchema, GeneratePageImagesAltTextSchema, getWithPageIDParamAndCoverPageIDSchema } from "./validators/book";
 import { getLibraryAndPageFromBookID } from "../util/bookutils";
 import authAPI from "./auth";
 import mailAPI from "./mail";
@@ -194,9 +194,8 @@ async function batchGenerateAIMetadata(
         const user = await User.findOne({ uuid: { $eq: req.user.decoded.uuid } }).orFail();
         if (!user || !user.email) return conductor400Err(res);
 
-        // Check if the user has access to the page and it actually exists in book's TOC.
-        const bookService = new BookService({ bookID: `${coverPageLibrary}-${coverPageID}` });
-        const canAccess = await bookService.canAccessPage(req.user.decoded.uuid, coverPageID);
+        const bookService = new BookService({ bookID: req.params.bookID });
+        const canAccess = await bookService.canAuthor(project, user, [coverPageID]);
         if (!canAccess) {
             return res.status(403).send({
                 err: true,
@@ -239,16 +238,9 @@ async function batchGenerateAIMetadata(
         const activeSession = session;
         await runAsBulk(() => _runBulkUpdateJob(
             activeSession,
-            job.jobID,
-            job.type,
+            job,
             project.projectID,
             bookService.bookID,
-            job.dataSource,
-            {
-                summaries: req.body.summaries,
-                tags: req.body.tags,
-                alttext: req.body.alttext,
-            },
             [user.email]
         ));
 
@@ -310,9 +302,9 @@ async function batchUpdateBookMetadata(
             });
         }
         
-        // Check if the user has access to the page and it actually exists in book's TOC.
-        const bookService = new BookService({ bookID: `${coverPageLibrary}-${coverPageID}` });
-        const canAccess = await bookService.canAccessPage(req.user.decoded.uuid, coverPageID);
+        // Validate every submitted page before creating a job or opening the event stream.
+        const bookService = new BookService({ bookID: req.params.bookID });
+        const canAccess = await bookService.canAuthor(project, user, newPageData.map((page) => page.id));
         if (!canAccess) {
             return res.status(403).send({
                 err: true,
@@ -342,12 +334,9 @@ async function batchUpdateBookMetadata(
         const activeSession = session;
         await runAsBulk(() => _runBulkUpdateJob(
             activeSession,
-            job.jobID,
-            job.type,
+            job,
             project.projectID,
             bookService.bookID,
-            job.dataSource,
-            undefined,
             [user.email],
             newPageData
         ));
@@ -378,25 +367,21 @@ async function batchUpdateBookMetadata(
  * NOTE: We purposefully do most of the async calls one by one to avoid rate limiting.
  * Using Promise.all (even with delay) will generally exceed limits for either MindTouch or OpenAI
  * @param session - The SSE session to send updates to
- * @param jobID - The job ID to run
- * @param jobType - The type of job to run (summaries, tags, alttext, or any combination)
+ * @param job - Server-created job including the authenticated caller and requested operations
  * @param projectID - The project ID
  * @param bookID - The id of the connected book
- * @param dataSource - The data source (user or generated). User means the data is provided in the request, generated means we will use AI to generate it
  * @param emailsToNotify - The emails to notify when the job is complete
  * @param data - The data to update (only for user data source)
  */
 async function _runBulkUpdateJob(
     session: Session,
-    jobID: string,
-    jobType: ProjectBookBatchUpdateJob["type"],
+    job: ProjectBookBatchUpdateJob,
     projectID: string,
     bookID: string,
-    dataSource: ProjectBookBatchUpdateJob["dataSource"],
-    generateResources: ProjectBookBatchUpdateJob["generateResources"],
     emailsToNotify: string[],
     data?: { id: string; summary?: string; tags?: string[] }[] // Only for user data source
 ): Promise<void> {
+    const { jobID, type: jobType, dataSource, generateResources, ranBy } = job;
     // Outer catch-block will catch errors with updating a failed job
     try {
         const logStream = new BatchJobLogStream(session);
@@ -414,24 +399,7 @@ async function _runBulkUpdateJob(
 
             logStream.sendAndLog(`Batch job ${jobID} started`);
 
-            // Create book service and get table of contents
             const bookService = new BookService({ bookID });
-            const toc = await bookService.getBookTOCNew({
-                includeRestricted: true,
-            });
-            const pageIDs: string[] = [];
-            const content = toc.children; // skip root pages
-
-            // recursively get all page IDs
-            const getIDs = (content: TableOfContents[]) => {
-                content.forEach((item) => {
-                    pageIDs.push(item.id);
-                    if (item.children) {
-                        getIDs(item.children);
-                    }
-                });
-            };
-            getIDs(content);
 
             // Update job with initial details
             await _updateBatchUpdateJob(projectID, jobID, { status: "running" });
@@ -465,6 +433,8 @@ async function _runBulkUpdateJob(
 
             // If data source is generated, get page text content and generate tags and/or summaries
             if (dataSource === "generated") {
+                const pageIDs = (await bookService.getBookPageIDs({ includeRestricted: true }))
+                    .filter((id) => id !== bookService.coverID);
                 // Get pages text content
                 const pageTextPromises = pageIDs.map((p) => {
                     // Generate a random delay between 0 and 1s to avoid rate limiting
@@ -661,6 +631,23 @@ async function _runBulkUpdateJob(
                 // Set a random delay between 0 and 1s to avoid rate limiting
                 const delay = Math.floor(Math.random() * 1000);
                 await new Promise((resolve) => setTimeout(resolve, delay));
+
+                // The page can move or the caller can lose access during a long-running job.
+                if (!(await bookService.canAccessPage(ranBy, page.id, projectID))) {
+                    const message = `Batch stopped because access to page ${page.id} could not be verified. Earlier updates have been saved.`;
+                    logger.warn({ jobID, projectID, bookID, pageID: page.id }, message);
+                    logStream.sendAndLog(message);
+                    await logStream.close();
+                    await _updateBatchUpdateJob(projectID, jobID, {
+                        status: "failed",
+                        endTimestamp: new Date(),
+                        error: message,
+                        successfulMetaPages: successfulMeta,
+                        failedMetaPages: failedMeta + 1,
+                        logs: logStream.getLogs(),
+                    });
+                    return;
+                }
 
                 const updateRes = await bookService.updatePageDetails(
                     page.id,
@@ -1258,10 +1245,10 @@ const getResultsStrings = (meta: { location: number; empty: number; internal: nu
     ).filter(([_, value]) => value !== 0);
 
     return [
-        ...parsedMetaResults.map(([key, value]: [string, any]) => {
+        parsedMetaResults.map(([key, value]: [string, any]) => {
             return `${value} pages failed with error: ${key}`;
         }).join(", "),
-        ...parsedImageResults.map(([key, value]: [string, any]) => {
+        parsedImageResults.map(([key, value]: [string, any]) => {
             return `${value} images failed with error: ${key}`;
         }).join(", ")
     ]

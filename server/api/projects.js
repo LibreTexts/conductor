@@ -4082,11 +4082,6 @@ const getProjectToc = async (req, res) => {
         errMsg: conductorErrors.err11,
       });
     } 
-    const canAccess = checkProjectMemberPermission(project, user);
-    if (!canAccess) {
-      throw new Error(conductorErrors.err8);
-    }
-    
     if(isEmptyString(project.libreLibrary) || isEmptyString(project.libreCoverID)) {
       return res.status(400).send({
         err: true,
@@ -4095,7 +4090,10 @@ const getProjectToc = async (req, res) => {
     }
 
     const bookService = new BookService({ bookID: project.libreLibrary + '-' + project.libreCoverID });
-    // Gated on checkProjectMemberPermission above, so hidden pages are included.
+    // This listing includes hidden pages, just like the Metadata Editor.
+    if (!(await bookService.canAuthor(project, user))) {
+      return res.status(403).send({ err: true, errMsg: conductorErrors.err8 });
+    }
     const toc = await bookService.getBookTOCNew({ includeRestricted: true });
     return res.send({
       err: false,

@@ -345,6 +345,7 @@ router
     middleware.checkCentralIdentityConfig,
     authAPI.verifyRequest,
     authAPI.getUserAttributes,
+    authAPI.checkHasRoleMiddleware("libretexts", "superadmin"),
     middleware.validateZod(
       centralIdentityValidators.CheckUserApplicationAccessValidator
     ),
@@ -366,6 +367,7 @@ router
     middleware.checkCentralIdentityConfig,
     authAPI.verifyRequest,
     authAPI.getUserAttributes,
+    authAPI.checkHasRoleMiddleware("libretexts", "superadmin"),
     middleware.validateZod(
       centralIdentityValidators.CheckUsersApplicationAccessValidator
     ),
@@ -1226,7 +1228,7 @@ router
 
 router
   .route("/activities/subjects")
-  .get(authAPI.verifyRequest, activityAuthoringAPI.listActivitySubjects);
+  .get(authAPI.verifyRequest, authAPI.getUserAttributes, activityAuthoringAPI.listActivitySubjects);
 
 router
   .route("/activities/:activityID/authoring")
